@@ -1,0 +1,76 @@
+{
+  "entities": {
+    "PlayerAccount": {
+      "title": "PlayerAccount",
+      "description": "Authenticated player account storing global Eldoria realm progress.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Adventurer display name." },
+        "activeHeroId": { "type": "string", "description": "Currently selected hero document ID." },
+        "guildName": { "type": "string", "description": "Player guild name." },
+        "totalGold": { "type": "integer", "description": "Shared account gold." },
+        "bossesSlain": { "type": "integer", "description": "Total world/dungeon bosses defeated." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "displayName", "guildName", "totalGold", "bossesSlain", "createdAt", "updatedAt"]
+    },
+    "HeroCharacter": {
+      "title": "HeroCharacter",
+      "description": "Playable MMORPG character belonging to one of the 4 classic classes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "name": { "type": "string", "description": "Character name." },
+        "heroClass": { "type": "string", "enum": ["KNIGHT", "SHADOW", "MAGE", "PRIEST"], "description": "One of the 4 classic classes." },
+        "subclass": { "type": "string", "description": "Chosen specialization title." },
+        "level": { "type": "integer", "description": "Character level (1..100)." },
+        "xp": { "type": "integer", "description": "Current experience points." },
+        "gold": { "type": "integer", "description": "Hero gold." },
+        "weaponTier": { "type": "integer", "description": "Weapon enhancement level (+0..+12)." },
+        "armorTier": { "type": "integer", "description": "Armor enhancement level (+0..+12)." },
+        "runeSlot": { "type": "string", "enum": ["NONE", "FIRE", "ICE", "LIGHTNING", "HOLY"], "description": "Socketed elemental rune." },
+        "currentZone": { "type": "string", "enum": ["VALENGRAD", "WHISPER_WOODS", "FROST_PEAK", "ASH_CITADEL"], "description": "Last visited zone." },
+        "kills": { "type": "integer", "description": "Monsters slain by this hero." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "name", "heroClass", "subclass", "level", "xp", "gold", "weaponTier", "armorTier", "runeSlot", "currentZone", "kills", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Looted or crafted equipment, rune, or consumable in the player inventory.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "heroId": { "type": "string", "description": "Owner hero document ID." },
+        "name": { "type": "string", "description": "Item display name." },
+        "slot": { "type": "string", "enum": ["WEAPON", "ARMOR", "RUNE", "POTION"], "description": "Item category slot." },
+        "rarity": { "type": "string", "enum": ["COMMON", "RARE", "EPIC", "LEGENDARY"], "description": "Item rarity tier." },
+        "classRestriction": { "type": "string", "enum": ["ALL", "KNIGHT", "SHADOW", "MAGE", "PRIEST"], "description": "Allowed hero class." },
+        "plusLevel": { "type": "integer", "description": "Enhancement level (+0..+12)." },
+        "powerBonus": { "type": "integer", "description": "Attack/defense stat contribution." },
+        "quantity": { "type": "integer", "description": "Stack count." },
+        "equipped": { "type": "boolean", "description": "Whether currently equipped." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "heroId", "name", "slot", "rarity", "classRestriction", "plusLevel", "powerBonus", "quantity", "equipped", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerAccount" },
+      "description": "Player account root document."
+    },
+    "/users/{userId}/heroes/{heroId}": {
+      "schema": { "$ref": "#/entities/HeroCharacter" },
+      "description": "Player hero characters."
+    },
+    "/users/{userId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Player hero inventory items."
+    }
+  }
+}

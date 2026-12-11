@@ -1,0 +1,6 @@
+{
+  "name": "Eldoria",
+  "description": "Eldoria: Kadim Mühür — 4 sınıflı, yüksek performanslı 3D izometrik klasik High-Fantasy MMORPG.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

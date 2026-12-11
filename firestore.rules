@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPlayerAccount(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 32 &&
+             (!('activeHeroId' in data) || (data.activeHeroId is string && data.activeHeroId.size() <= 128)) &&
+             data.guildName is string &&
+             data.guildName.size() <= 32 &&
+             data.totalGold is int &&
+             data.totalGold >= 0 &&
+             data.bossesSlain is int &&
+             data.bossesSlain >= 0 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidHeroCharacter(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.name is string &&
+             data.name.size() >= 2 &&
+             data.name.size() <= 24 &&
+             data.heroClass in ['KNIGHT', 'SHADOW', 'MAGE', 'PRIEST'] &&
+             data.subclass is string &&
+             data.subclass.size() >= 2 &&
+             data.subclass.size() <= 32 &&
+             data.level is int &&
+             data.level >= 1 &&
+             data.level <= 100 &&
+             data.xp is int &&
+             data.xp >= 0 &&
+             data.gold is int &&
+             data.gold >= 0 &&
+             data.weaponTier is int &&
+             data.weaponTier >= 0 &&
+             data.weaponTier <= 12 &&
+             data.armorTier is int &&
+             data.armorTier >= 0 &&
+             data.armorTier <= 12 &&
+             data.runeSlot in ['NONE', 'FIRE', 'ICE', 'LIGHTNING', 'HOLY'] &&
+             data.currentZone in ['VALENGRAD', 'WHISPER_WOODS', 'FROST_PEAK', 'ASH_CITADEL'] &&
+             data.kills is int &&
+             data.kills >= 0 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.heroId is string &&
+             data.heroId.size() >= 1 &&
+             data.heroId.size() <= 128 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 48 &&
+             data.slot in ['WEAPON', 'ARMOR', 'RUNE', 'POTION'] &&
+             data.rarity in ['COMMON', 'RARE', 'EPIC', 'LEGENDARY'] &&
+             data.classRestriction in ['ALL', 'KNIGHT', 'SHADOW', 'MAGE', 'PRIEST'] &&
+             data.plusLevel is int &&
+             data.plusLevel >= 0 &&
+             data.plusLevel <= 12 &&
+             data.powerBonus is int &&
+             data.powerBonus >= 0 &&
+             data.powerBonus <= 5000 &&
+             data.quantity is int &&
+             data.quantity >= 1 &&
+             data.quantity <= 999 &&
+             data.equipped is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'guildName', 'totalGold', 'bossesSlain', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'activeHeroId', 'guildName', 'totalGold', 'bossesSlain', 'createdAt', 'updatedAt']) &&
+                       isValidPlayerAccount(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidPlayerAccount(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeHeroId', 'guildName', 'totalGold', 'bossesSlain', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /heroes/{heroId} {
+        allow get: if isOwner(userId) && isValidId(heroId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(heroId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'heroClass', 'subclass', 'level', 'xp', 'gold', 'weaponTier', 'armorTier', 'runeSlot', 'currentZone', 'kills', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'heroClass', 'subclass', 'level', 'xp', 'gold', 'weaponTier', 'armorTier', 'runeSlot', 'currentZone', 'kills', 'createdAt', 'updatedAt']) &&
+                         isValidHeroCharacter(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(heroId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().heroClass == existing().heroClass &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidHeroCharacter(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subclass', 'level', 'xp', 'gold', 'weaponTier', 'armorTier', 'runeSlot', 'currentZone', 'kills', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(heroId);
+      }
+
+      match /inventory/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(itemId) &&
+                         incoming().keys().hasAll(['userId', 'heroId', 'name', 'slot', 'rarity', 'classRestriction', 'plusLevel', 'powerBonus', 'quantity', 'equipped', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'heroId', 'name', 'slot', 'rarity', 'classRestriction', 'plusLevel', 'powerBonus', 'quantity', 'equipped', 'createdAt', 'updatedAt']) &&
+                         isValidInventoryItem(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(itemId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().heroId == existing().heroId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidInventoryItem(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'plusLevel', 'powerBonus', 'quantity', 'equipped', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+    }
+  }
+}
