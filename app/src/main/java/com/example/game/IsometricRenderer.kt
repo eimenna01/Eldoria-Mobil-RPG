@@ -267,6 +267,28 @@ internal fun DrawScope.renderEldoriaWorld(
         }
     }
 
+    for (ghost in engine.afterimages) {
+        drawables += (ghost.wx + ghost.wy - 0.02f) to {
+            val tileW = metrics.tileW
+            val t = (ghost.age / ghost.duration).coerceIn(0f, 1f)
+            val pos = project(ghost.wx, ghost.wy, ghost.wz)
+            val heroBmp = when (engine.heroClass) {
+                HeroClass.KNIGHT -> assets.heroKnight
+                HeroClass.MAGE -> assets.heroMage
+                HeroClass.SHADOW -> assets.heroShadow
+                HeroClass.PRIEST -> assets.heroPriest
+            }
+            drawSpriteGrounded(
+                bitmap = heroBmp,
+                groundCenter = Offset(pos.x, pos.y + tileW * 0.04f),
+                targetHeight = tileW * 1.02f,
+                scaleX = ghost.facingScaleX,
+                alpha = (1f - t) * 0.54f,
+                colorFilter = ColorFilter.tint(ghost.tintColor, BlendMode.SrcAtop)
+            )
+        }
+    }
+
     for (m in engine.monsters) {
         drawables += (m.wx + m.wy) to {
             drawIsoMonster(m, engine.zone, currentDungeon, ::project, metrics, textMeasurer, assets)
@@ -280,7 +302,11 @@ internal fun DrawScope.renderEldoriaWorld(
     drawables.sortBy { it.first }
     for ((_, fn) in drawables) fn()
 
-    // 4. Projectiles with Glowing Trails
+    // 4. Sweeping 3D Slash Arcs, Hit Impacts, 3D Particles & Projectiles
+    renderSlashArcs(engine, ::project, metrics)
+    renderImpacts(engine, ::project, metrics)
+    renderParticles(engine, ::project, metrics)
+
     for (p in engine.projectiles) {
         val s = metrics.tileW / 180f
         val pos = project(p.wx, p.wy, p.wz)
@@ -365,6 +391,9 @@ private fun DrawScope.drawSpriteGrounded(
     groundCenter: Offset,
     targetHeight: Float,
     flipHorizontal: Boolean = false,
+    scaleX: Float = if (flipHorizontal) -1f else 1f,
+    scaleY: Float = 1f,
+    tiltDeg: Float = 0f,
     alpha: Float = 1f,
     colorFilter: ColorFilter? = null
 ) {
@@ -373,10 +402,17 @@ private fun DrawScope.drawSpriteGrounded(
     val dstW = (targetHeight * aspect).roundToInt().coerceAtLeast(16)
     val left = (groundCenter.x - dstW * 0.5f).roundToInt()
     val top = (groundCenter.y - dstH).roundToInt()
+    val clampedScaleY = scaleY.coerceIn(0.62f, 1.45f)
+    val rawScaleX = if (abs(scaleX) < 0.14f) (if (scaleX < 0f) -0.14f else 0.14f) else scaleX
+    val finalScaleX = rawScaleX / clampedScaleY
+    val needsTransform = abs(finalScaleX - 1f) > 0.005f || abs(clampedScaleY - 1f) > 0.005f || abs(tiltDeg) > 0.1f
 
-    if (flipHorizontal) {
+    if (needsTransform) {
         withTransform({
-            scale(scaleX = -1f, scaleY = 1f, pivot = Offset(groundCenter.x, groundCenter.y - dstH * 0.5f))
+            if (abs(tiltDeg) > 0.1f) {
+                rotate(degrees = tiltDeg, pivot = groundCenter)
+            }
+            scale(scaleX = finalScaleX, scaleY = clampedScaleY, pivot = groundCenter)
         }) {
             drawImage(
                 image = bitmap,
@@ -638,15 +674,27 @@ private fun DrawScope.drawIsoMonster(
 ) {
     val tileW = metrics.tileW
     val s = tileW / 180f
-    val bob = if (m.isDummy) 0f else abs(sin(m.animPhase)) * 6f * s
-    val base = project(m.wx, m.wy, 0f)
+    val strideZ = when {
+        m.isDummy -> 0f
+        m.isMoving -> abs(sin(m.animPhase * 2.1f)) * 0.11f
+        else -> abs(sin(m.animPhase)) * 0.035f
+    }
+    val ground = project(m.wx, m.wy, 0f)
+    val bodyBase = project(m.wx, m.wy, m.wz + strideZ)
     val scale = if (m.isBoss) 1.38f else 1.0f
+    val heightShadowFactor = (1f / (1f + (m.wz + strideZ) * 0.55f)).coerceIn(0.42f, 1f)
 
-    // Ground shadow
+    // Ground-pinned 3D shadow (shrinks & softens as monster jumps/knocks up)
     drawOval(
-        color = Color.Black.copy(alpha = 0.45f),
-        topLeft = Offset(base.x - tileW * 0.24f * scale, base.y - tileW * 0.11f * scale),
-        size = Size(tileW * 0.48f * scale, tileW * 0.22f * scale)
+        color = Color.Black.copy(alpha = 0.45f * heightShadowFactor),
+        topLeft = Offset(
+            ground.x - tileW * 0.24f * scale * heightShadowFactor,
+            ground.y - tileW * 0.11f * scale * heightShadowFactor
+        ),
+        size = Size(
+            tileW * 0.48f * scale * heightShadowFactor,
+            tileW * 0.22f * scale * heightShadowFactor
+        )
     )
 
     // Boss arcane ground circle
@@ -655,15 +703,15 @@ private fun DrawScope.drawIsoMonster(
         drawOval(
             brush = Brush.radialGradient(
                 colors = listOf(m.accentColor.copy(alpha = 0.3f), Color.Transparent),
-                center = base,
+                center = ground,
                 radius = tileW * 0.48f * pulse
             ),
-            topLeft = Offset(base.x - tileW * 0.48f * pulse, base.y - metrics.tileH * 0.48f * pulse),
+            topLeft = Offset(ground.x - tileW * 0.48f * pulse, ground.y - metrics.tileH * 0.48f * pulse),
             size = Size(tileW * 0.96f * pulse, metrics.tileH * 0.96f * pulse)
         )
         drawOval(
             color = m.accentColor.copy(alpha = 0.75f),
-            topLeft = Offset(base.x - tileW * 0.38f, base.y - metrics.tileH * 0.38f),
+            topLeft = Offset(ground.x - tileW * 0.38f, ground.y - metrics.tileH * 0.38f),
             size = Size(tileW * 0.76f, metrics.tileH * 0.76f),
             style = Stroke(width = 3f * s)
         )
@@ -678,50 +726,63 @@ private fun DrawScope.drawIsoMonster(
 
     val spriteH = tileW * (if (m.isBoss) 1.32f else 0.94f)
     if (m.isDummy) {
-        // Wooden & straw training dummy with target crest
-        drawRect(Color(0xFF5C3A21), Offset(base.x - 6f * s, base.y - 76f * s), Size(12f * s, 76f * s))
-        drawRect(Color(0xFF784B2A), Offset(base.x - 32f * s, base.y - 62f * s), Size(64f * s, 10f * s))
-        drawRect(Color(0xFFD6B37C), Offset(base.x - 18f * s, base.y - 74f * s), Size(36f * s, 44f * s))
-        drawCircle(Color(0xFF991B1B), 13f * s, Offset(base.x, base.y - 54f * s))
-        drawCircle(Color(0xFFE4B858), 6f * s, Offset(base.x, base.y - 54f * s))
-        drawCircle(Color(0xFFE5C48F), 13f * s, Offset(base.x, base.y - 90f * s))
+        val wobble = if (m.hitFlash > 0.1f) sin(m.animPhase * 18f) * 5f * m.hitFlash else 0f
+        withTransform({
+            rotate(degrees = wobble, pivot = ground)
+            scale(scaleX = 1f / m.squashY, scaleY = m.squashY, pivot = ground)
+        }) {
+            drawRect(Color(0xFF5C3A21), Offset(ground.x - 6f * s, ground.y - 76f * s), Size(12f * s, 76f * s))
+            drawRect(Color(0xFF784B2A), Offset(ground.x - 32f * s, ground.y - 62f * s), Size(64f * s, 10f * s))
+            drawRect(Color(0xFFD6B37C), Offset(ground.x - 18f * s, ground.y - 74f * s), Size(36f * s, 44f * s))
+            drawCircle(Color(0xFF991B1B), 13f * s, Offset(ground.x, ground.y - 54f * s))
+            drawCircle(Color(0xFFE4B858), 6f * s, Offset(ground.x, ground.y - 54f * s))
+            drawCircle(Color(0xFFE5C48F), 13f * s, Offset(ground.x, ground.y - 90f * s))
+        }
     } else {
         val (mobBmp, biomeTint) = selectMonsterSprite(assets, m, zone, dungeon)
         val effectiveFilter = tint ?: biomeTint?.let { ColorFilter.tint(it, BlendMode.Modulate) }
+        val signDir = if (m.facingScreenX < 0f) -1f else 1f
+        val leanDeg = when {
+            m.attackAnimTimer > 0f -> 11f * signDir
+            m.isMoving -> 5f * signDir
+            else -> 0f
+        }
         drawSpriteGrounded(
             bitmap = mobBmp,
-            groundCenter = Offset(base.x, base.y + tileW * 0.04f - bob),
+            groundCenter = Offset(bodyBase.x, bodyBase.y + tileW * 0.04f),
             targetHeight = spriteH,
-            flipHorizontal = m.wx < 11f,
+            scaleX = m.facingScreenX,
+            scaleY = m.squashY,
+            tiltDeg = leanDeg,
             colorFilter = effectiveFilter
         )
     }
 
-    val topY = base.y - spriteH - 12f * s
+    val topY = bodyBase.y - spriteH - 12f * s
     if (m.staggerTimer > 0f) {
-        drawCircle(Color(0xFFFACC15), 7f * s, Offset(base.x - 16f * s, topY - 12f * s))
-        drawCircle(Color(0xFFFACC15), 7f * s, Offset(base.x + 16f * s, topY - 12f * s))
+        drawCircle(Color(0xFFFACC15), 7f * s, Offset(bodyBase.x - 16f * s, topY - 12f * s))
+        drawCircle(Color(0xFFFACC15), 7f * s, Offset(bodyBase.x + 16f * s, topY - 12f * s))
     }
 
-    // Crisp HP & Stagger bar
+    // Crisp HP & Stagger bar following 3D height
     val barW = if (m.isBoss) 118f * s else 78f * s
     val barH = if (m.isBoss) 9f * s else 7f * s
     val barTop = topY - 8f * s
     drawRoundRect(
         color = Color(0xFF0B1120).copy(alpha = 0.88f),
-        topLeft = Offset(base.x - barW * 0.5f - 2f, barTop - 2f),
+        topLeft = Offset(bodyBase.x - barW * 0.5f - 2f, barTop - 2f),
         size = Size(barW + 4f, barH + (if (m.isBoss) 9f * s else 4f)),
         cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
     )
     val hpRatio = (m.hp / m.maxHp).coerceIn(0f, 1f)
     drawRect(
         color = if (m.isBoss) Color(0xFFF59E0B) else Color(0xFFEF4444),
-        topLeft = Offset(base.x - barW * 0.5f, barTop),
+        topLeft = Offset(bodyBase.x - barW * 0.5f, barTop),
         size = Size(barW * hpRatio, barH)
     )
     if (m.isBoss) {
         val stagRatio = (m.stagger / m.maxStagger).coerceIn(0f, 1f)
-        drawRect(Color(0xFFFACC15), Offset(base.x - barW * 0.5f, barTop + barH + 2f), Size(barW * stagRatio, 4.5f * s))
+        drawRect(Color(0xFFFACC15), Offset(bodyBase.x - barW * 0.5f, barTop + barH + 2f), Size(barW * stagRatio, 4.5f * s))
     }
 
     val label = textMeasurer.measure(
@@ -734,7 +795,7 @@ private fun DrawScope.drawIsoMonster(
     )
     drawText(
         textLayoutResult = label,
-        topLeft = Offset(base.x - label.size.width * 0.5f, barTop - label.size.height - 4f)
+        topLeft = Offset(bodyBase.x - label.size.width * 0.5f, barTop - label.size.height - 4f)
     )
 }
 
@@ -772,16 +833,24 @@ private fun DrawScope.drawIsoPlayer(
     val tileW = metrics.tileW
     val s = tileW / 180f
     val animTime = engine.animTime
-    val moving = hypot(engine.joyX, engine.joyY) > 0.08f || engine.moveTarget != null || engine.isAutoMoving()
-    val bob = if (moving) abs(sin(animTime * 11f)) * 7f * s else sin(animTime * 2.6f) * 2.2f * s
-    val base = project(engine.playerX, engine.playerY, engine.playerZ)
+    val ground = project(engine.playerX, engine.playerY, 0f)
+    val idleBreath = if (engine.isPlayerMoving || engine.playerZ > 0.02f) 0f else sin(animTime * 2.8f) * 0.02f
+    val bodyPos = project(engine.playerX, engine.playerY, engine.playerZ + idleBreath)
     val accent = engine.heroClass.accentColor
+    val heightShadowFactor = (1f / (1f + engine.playerZ * 0.65f)).coerceIn(0.45f, 1f)
 
-    // Drop shadow + Class ground rune ring
-    drawOval(Color.Black.copy(alpha = 0.48f), Offset(base.x - tileW * 0.22f, base.y - tileW * 0.1f), Size(tileW * 0.44f, tileW * 0.2f))
+    // Ground-pinned Drop Shadow + Class Ground Rune Ring (scales dynamically with 3D jump height)
+    drawOval(
+        color = Color.Black.copy(alpha = 0.48f * heightShadowFactor),
+        topLeft = Offset(
+            ground.x - tileW * 0.22f * heightShadowFactor,
+            ground.y - tileW * 0.1f * heightShadowFactor
+        ),
+        size = Size(tileW * 0.44f * heightShadowFactor, tileW * 0.2f * heightShadowFactor)
+    )
     drawOval(
         color = accent.copy(alpha = 0.72f),
-        topLeft = Offset(base.x - tileW * 0.28f, base.y - metrics.tileH * 0.28f),
+        topLeft = Offset(ground.x - tileW * 0.28f, ground.y - metrics.tileH * 0.28f),
         size = Size(tileW * 0.56f, metrics.tileH * 0.56f),
         style = Stroke(width = 3f * s)
     )
@@ -789,7 +858,7 @@ private fun DrawScope.drawIsoPlayer(
         val pulse = 1f + 0.1f * sin(animTime * 6f)
         drawOval(
             color = Color(0xFF38D9E8).copy(alpha = 0.75f),
-            topLeft = Offset(base.x - tileW * 0.35f * pulse, base.y - metrics.tileH * 0.35f * pulse),
+            topLeft = Offset(ground.x - tileW * 0.35f * pulse, ground.y - metrics.tileH * 0.35f * pulse),
             size = Size(tileW * 0.7f * pulse, metrics.tileH * 0.7f * pulse),
             style = Stroke(width = 2.5f * s)
         )
@@ -799,18 +868,14 @@ private fun DrawScope.drawIsoPlayer(
     if (engine.runeElement != RuneElement.NONE) {
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(engine.runeElement.color.copy(alpha = 0.22f), Color.Transparent),
-                center = Offset(base.x, base.y - tileW * 0.48f),
-                radius = tileW * 0.52f
+                colors = listOf(engine.runeElement.color.copy(alpha = 0.24f), Color.Transparent),
+                center = Offset(bodyPos.x, bodyPos.y - tileW * 0.48f),
+                radius = tileW * 0.54f
             ),
-            radius = tileW * 0.52f,
-            center = Offset(base.x, base.y - tileW * 0.48f)
+            radius = tileW * 0.54f,
+            center = Offset(bodyPos.x, bodyPos.y - tileW * 0.48f)
         )
     }
-
-    // Flip sprite horizontally based on isometric screen facing direction
-    val screenFaceX = cos(engine.facingAngle) - sin(engine.facingAngle)
-    val flip = screenFaceX < -0.1f
 
     val heroBmp = when (engine.heroClass) {
         HeroClass.KNIGHT -> assets.heroKnight
@@ -819,48 +884,196 @@ private fun DrawScope.drawIsoPlayer(
         HeroClass.PRIEST -> assets.heroPriest
     }
 
+    // 3D animated Hero sprite (smooth turnaround scaleX, jump/land squashY, sprint/attack leanDeg)
     drawSpriteGrounded(
         bitmap = heroBmp,
-        groundCenter = Offset(base.x, base.y + tileW * 0.04f - bob),
+        groundCenter = Offset(bodyPos.x, bodyPos.y + tileW * 0.04f),
         targetHeight = tileW * 1.02f,
-        flipHorizontal = flip
+        scaleX = engine.playerScaleX,
+        scaleY = engine.playerSquashY,
+        tiltDeg = engine.playerLeanDeg
     )
 
-    // Melee / Skill Crescent Slash Arc VFX
-    if (engine.swingTimer > 0f) {
-        val progress = (1f - (engine.swingTimer / 0.30f)).coerceIn(0f, 1f)
-        val screenAngleDeg = Math.toDegrees(
-            atan2Screen(engine.facingAngle)
-        ).toFloat()
-        val slashRadius = tileW * 0.56f
-        val slashColor = if (engine.runeElement != RuneElement.NONE) engine.runeElement.color else accent
-        drawArc(
-            color = slashColor.copy(alpha = (1f - progress) * 0.9f),
-            startAngle = screenAngleDeg - 55f,
-            sweepAngle = 110f,
-            useCenter = false,
-            topLeft = Offset(base.x - slashRadius, base.y - tileW * 0.46f - slashRadius * 0.55f),
-            size = Size(slashRadius * 2f, slashRadius * 1.1f),
-            style = Stroke(width = 10f * s * (1f - progress * 0.5f), cap = StrokeCap.Round)
-        )
-    }
-
-    // Active Shield Bubble
+    // Active Shield Bubble tracks 3D body height
     if (engine.shield > 0f) {
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(Color(0xFF38D9E8).copy(alpha = 0.08f), Color(0xFF38D9E8).copy(alpha = 0.32f)),
-                center = Offset(base.x, base.y - tileW * 0.48f),
+                center = Offset(bodyPos.x, bodyPos.y - tileW * 0.48f),
                 radius = tileW * 0.56f
             ),
             radius = tileW * 0.56f,
-            center = Offset(base.x, base.y - tileW * 0.48f)
+            center = Offset(bodyPos.x, bodyPos.y - tileW * 0.48f)
         )
         drawCircle(
             color = Color(0xFF38D9E8).copy(alpha = 0.78f),
             radius = tileW * 0.56f,
-            center = Offset(base.x, base.y - tileW * 0.48f),
+            center = Offset(bodyPos.x, bodyPos.y - tileW * 0.48f),
             style = Stroke(width = 2.5f * s)
+        )
+    }
+}
+
+private fun DrawScope.renderSlashArcs(
+    engine: EldoriaWorldEngine,
+    project: (Float, Float, Float) -> Offset,
+    metrics: IsoMetrics
+) {
+    val s = metrics.tileW / 180f
+    for (arc in engine.slashArcs) {
+        val t = (arc.age / arc.duration).coerceIn(0f, 1f)
+        val alpha = (1f - t * t).coerceIn(0f, 1f)
+        val center = project(arc.wx, arc.wy, arc.wz)
+        val screenAngleDeg = Math.toDegrees(atan2Screen(arc.facingAngle)).toFloat()
+        val rx = arc.radius * metrics.tileW * 0.46f
+        val ry = rx * 0.56f
+
+        when (arc.style) {
+            SlashStyle.ARC_CW, SlashStyle.ARC_CCW -> {
+                val dir = if (arc.style == SlashStyle.ARC_CW) 1f else -1f
+                val startDeg = screenAngleDeg - 75f * dir + (t * 65f * dir)
+                val sweepDeg = 125f * dir * (1f - t * 0.25f)
+                // Outer colored slash trail
+                drawArc(
+                    color = arc.color.copy(alpha = alpha * 0.65f),
+                    startAngle = startDeg,
+                    sweepAngle = sweepDeg,
+                    useCenter = false,
+                    topLeft = Offset(center.x - rx, center.y - ry),
+                    size = Size(rx * 2f, ry * 2f),
+                    style = Stroke(width = (18f * s * (1f - t * 0.45f)).coerceAtLeast(3f), cap = StrokeCap.Round)
+                )
+                // Inner white hot blade edge
+                drawArc(
+                    color = Color.White.copy(alpha = alpha * 0.92f),
+                    startAngle = startDeg + 10f * dir,
+                    sweepAngle = sweepDeg * 0.8f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - rx * 0.96f, center.y - ry * 0.96f),
+                    size = Size(rx * 1.92f, ry * 1.92f),
+                    style = Stroke(width = (6.5f * s * (1f - t * 0.5f)).coerceAtLeast(1.8f), cap = StrokeCap.Round)
+                )
+            }
+            SlashStyle.WHIRLWIND -> {
+                val spinStart = screenAngleDeg + t * 440f
+                drawArc(
+                    color = arc.color.copy(alpha = alpha * 0.72f),
+                    startAngle = spinStart,
+                    sweepAngle = 290f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - rx, center.y - ry),
+                    size = Size(rx * 2f, ry * 2f),
+                    style = Stroke(width = (16f * s * (1f - t * 0.35f)).coerceAtLeast(3f), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = Color.White.copy(alpha = alpha * 0.9f),
+                    startAngle = spinStart + 40f,
+                    sweepAngle = 200f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - rx * 0.88f, center.y - ry * 0.88f),
+                    size = Size(rx * 1.76f, ry * 1.76f),
+                    style = Stroke(width = (6f * s).coerceAtLeast(1.8f), cap = StrokeCap.Round)
+                )
+            }
+            SlashStyle.THRUST -> {
+                val tipX = arc.wx + cos(arc.facingAngle) * arc.radius * (0.4f + 0.8f * t)
+                val tipY = arc.wy + sin(arc.facingAngle) * arc.radius * (0.4f + 0.8f * t)
+                val tip = project(tipX, tipY, arc.wz)
+                drawLine(
+                    color = arc.color.copy(alpha = alpha * 0.75f),
+                    start = center,
+                    end = tip,
+                    strokeWidth = (18f * s * (1f - t * 0.5f)).coerceAtLeast(3f),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = alpha * 0.95f),
+                    start = center,
+                    end = tip,
+                    strokeWidth = (7f * s * (1f - t * 0.6f)).coerceAtLeast(1.8f),
+                    cap = StrokeCap.Round
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = alpha * 0.8f), arc.color.copy(alpha = alpha * 0.45f), Color.Transparent),
+                        center = tip,
+                        radius = 30f * s
+                    ),
+                    radius = 30f * s,
+                    center = tip
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.renderImpacts(
+    engine: EldoriaWorldEngine,
+    project: (Float, Float, Float) -> Offset,
+    metrics: IsoMetrics
+) {
+    val s = metrics.tileW / 180f
+    for (imp in engine.impacts) {
+        val t = (imp.age / imp.duration).coerceIn(0f, 1f)
+        val alpha = (1f - t).coerceIn(0f, 1f)
+        val pos = project(imp.wx, imp.wy, imp.wz)
+        val baseRad = 38f * s * imp.intensity * (0.45f + 0.85f * t)
+
+        // Glowing hit flash halo
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White.copy(alpha = alpha * 0.88f), imp.color.copy(alpha = alpha * 0.55f), Color.Transparent),
+                center = pos,
+                radius = baseRad.coerceAtLeast(4f)
+            ),
+            radius = baseRad.coerceAtLeast(4f),
+            center = pos
+        )
+
+        // 8-point dynamic anime/ARPG hit starburst spikes
+        val spikeCount = 8
+        for (i in 0 until spikeCount) {
+            val ang = imp.rotationSeed + i * (PI.toFloat() * 2f / spikeCount)
+            val spikeLen = baseRad * (if (i % 2 == 0) 1.25f else 0.78f)
+            val innerLen = baseRad * 0.22f
+            val sx = pos.x + cos(ang) * innerLen
+            val sy = pos.y + sin(ang) * innerLen
+            val ex = pos.x + cos(ang) * spikeLen
+            val ey = pos.y + sin(ang) * spikeLen
+            drawLine(
+                color = if (i % 2 == 0) Color.White.copy(alpha = alpha * 0.92f) else imp.color.copy(alpha = alpha * 0.85f),
+                start = Offset(sx, sy),
+                end = Offset(ex, ey),
+                strokeWidth = (4.2f * s * imp.intensity * (1f - t * 0.6f)).coerceAtLeast(1.5f),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+private fun DrawScope.renderParticles(
+    engine: EldoriaWorldEngine,
+    project: (Float, Float, Float) -> Offset,
+    metrics: IsoMetrics
+) {
+    val s = metrics.tileW / 180f
+    for (p in engine.particles) {
+        val t = (p.age / p.duration).coerceIn(0f, 1f)
+        val alpha = (1f - t * t).coerceIn(0f, 1f)
+        val pos = project(p.wx, p.wy, p.wz)
+        val tail = project(p.wx - p.vx * 0.028f, p.wy - p.vy * 0.028f, (p.wz - p.vz * 0.028f).coerceAtLeast(0f))
+        val rad = (p.size * s * (1f - t * 0.45f)).coerceAtLeast(1.5f)
+        drawLine(
+            color = p.color.copy(alpha = alpha * 0.65f),
+            start = tail,
+            end = pos,
+            strokeWidth = rad * 1.3f,
+            cap = StrokeCap.Round
+        )
+        drawCircle(
+            color = p.color.copy(alpha = alpha),
+            radius = rad,
+            center = pos
         )
     }
 }

@@ -98,7 +98,70 @@ data class MonsterEntity(
     val bodyColor: Color,
     val accentColor: Color,
     val xpReward: Long,
-    val goldReward: Long
+    val goldReward: Long,
+    var wz: Float = 0f,
+    var vz: Float = 0f,
+    var knockVx: Float = 0f,
+    var knockVy: Float = 0f,
+    var facingScreenX: Float = if (wx < 11f) 1f else -1f,
+    var targetFacingScreenX: Float = if (wx < 11f) 1f else -1f,
+    var attackAnimTimer: Float = 0f,
+    var squashY: Float = 1f,
+    var isMoving: Boolean = false
+)
+
+enum class SlashStyle {
+    ARC_CW,
+    ARC_CCW,
+    THRUST,
+    WHIRLWIND
+}
+
+data class SlashArcVfx(
+    val wx: Float,
+    val wy: Float,
+    val wz: Float,
+    val facingAngle: Float,
+    val radius: Float,
+    val style: SlashStyle,
+    val color: Color,
+    var age: Float = 0f,
+    val duration: Float = 0.24f
+)
+
+data class ImpactVfx(
+    val wx: Float,
+    val wy: Float,
+    val wz: Float,
+    val color: Color,
+    val intensity: Float = 1f,
+    val rotationSeed: Float = Random.nextFloat() * 6.28f,
+    var age: Float = 0f,
+    val duration: Float = 0.30f
+)
+
+data class ParticleVfx(
+    var wx: Float,
+    var wy: Float,
+    var wz: Float,
+    var vx: Float,
+    var vy: Float,
+    var vz: Float,
+    val color: Color,
+    val size: Float,
+    val gravity: Float = 14f,
+    var age: Float = 0f,
+    val duration: Float = 0.45f
+)
+
+data class AfterimageGhost(
+    val wx: Float,
+    val wy: Float,
+    val wz: Float,
+    val facingScaleX: Float,
+    val tintColor: Color,
+    var age: Float = 0f,
+    val duration: Float = 0.24f
 )
 
 data class ProjectileVfx(
@@ -254,6 +317,17 @@ class EldoriaWorldEngine {
     var playerX = 11f
     var playerY = 11f
     var playerZ = 0f
+    var playerVz = 0f
+    var playerLungeVx = 0f
+    var playerLungeVy = 0f
+    var walkPhase = 0f
+    var playerScaleX = 1f
+    var playerSquashY = 1f
+    var playerLeanDeg = 0f
+    var isPlayerMoving = false
+    private var dustStepAccum = 0f
+    private var dashGhostAccum = 0f
+
     var facingAngle = 0.78f
     var joyX = 0f
     var joyY = 0f
@@ -290,6 +364,10 @@ class EldoriaWorldEngine {
     val monsters = mutableListOf<MonsterEntity>()
     val projectiles = mutableListOf<ProjectileVfx>()
     val rings = mutableListOf<GroundRingVfx>()
+    val slashArcs = mutableListOf<SlashArcVfx>()
+    val impacts = mutableListOf<ImpactVfx>()
+    val particles = mutableListOf<ParticleVfx>()
+    val afterimages = mutableListOf<AfterimageGhost>()
     val floatingTexts = mutableListOf<FloatingText>()
     val lootOrbs = mutableListOf<LootOrb>()
     val totems = mutableListOf<ActiveTotem>()
@@ -329,12 +407,22 @@ class EldoriaWorldEngine {
         playerX = 11f
         playerY = 14f
         playerZ = 0f
+        playerVz = 0f
+        playerLungeVx = 0f
+        playerLungeVy = 0f
+        playerSquashY = 1f
+        playerLeanDeg = 0f
+        isPlayerMoving = false
         moveTarget = null
         focusedMonsterId = null
         props.clear()
         monsters.clear()
         projectiles.clear()
         rings.clear()
+        slashArcs.clear()
+        impacts.clear()
+        particles.clear()
+        afterimages.clear()
         lootOrbs.clear()
         totems.clear()
         hp = maxHp
@@ -570,12 +658,22 @@ class EldoriaWorldEngine {
         playerX = 11f
         playerY = 15.5f
         playerZ = 0f
+        playerVz = 0f
+        playerLungeVx = 0f
+        playerLungeVy = 0f
+        playerSquashY = 1f
+        playerLeanDeg = 0f
+        isPlayerMoving = false
         moveTarget = null
         focusedMonsterId = null
         props.clear()
         monsters.clear()
         projectiles.clear()
         rings.clear()
+        slashArcs.clear()
+        impacts.clear()
+        particles.clear()
+        afterimages.clear()
         lootOrbs.clear()
         totems.clear()
         hp = maxHp
@@ -690,27 +788,52 @@ class EldoriaWorldEngine {
             }
         }
 
-        // Player movement / dash / auto-hunt
+        // Player movement / lunge / dash / 3D stride & gravity
         autoMoving = false
+        var movedThisFrame = false
+        var moveSpeedRatio = 1f
+
+        if (abs(playerLungeVx) > 0.02f || abs(playerLungeVy) > 0.02f) {
+            playerX = (playerX + playerLungeVx * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
+            playerY = (playerY + playerLungeVy * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
+            val lungeDecay = max(0f, 1f - 10.5f * dt)
+            playerLungeVx *= lungeDecay
+            playerLungeVy *= lungeDecay
+        }
+
         if (dashTimer > 0f) {
             dashTimer = max(0f, dashTimer - dt)
+            movedThisFrame = true
             val dashSpeed = 12.5f
             playerX = (playerX + dashDirX * dashSpeed * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
             playerY = (playerY + dashDirY * dashSpeed * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
-            playerZ = sin((dashTimer / 0.18f) * PI).toFloat() * 0.45f
+            playerZ = sin((dashTimer / 0.18f) * PI).toFloat() * 0.62f
+            playerVz = 0f
+            dashGhostAccum += dt
+            if (dashGhostAccum >= 0.036f) {
+                dashGhostAccum = 0f
+                afterimages += AfterimageGhost(
+                    wx = playerX,
+                    wy = playerY,
+                    wz = playerZ,
+                    facingScaleX = playerScaleX,
+                    tintColor = Color(0xFF38D9E8)
+                )
+            }
         } else {
-            playerZ = 0f
             val vx = joyX
             val vy = joyY
             if (hypot(vx, vy) > 0.08f) {
                 moveTarget = null
+                movedThisFrame = true
+                moveSpeedRatio = min(1f, hypot(vx, vy))
                 // Convert screen-space joystick (right/down) to isometric world vector
                 val worldDx = vx + vy
                 val worldDy = vy - vx
                 val len = hypot(worldDx, worldDy).coerceAtLeast(0.001f)
                 val nx = worldDx / len
                 val ny = worldDy / len
-                val speed = heroClass.baseSpeed * min(1f, hypot(vx, vy))
+                val speed = heroClass.baseSpeed * moveSpeedRatio
                 playerX = (playerX + nx * speed * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
                 playerY = (playerY + ny * speed * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
                 facingAngle = atan2(ny, nx)
@@ -722,6 +845,7 @@ class EldoriaWorldEngine {
                 if (dist < 0.25f) {
                     moveTarget = null
                 } else {
+                    movedThisFrame = true
                     val nx = dx / dist
                     val ny = dy / dist
                     playerX = (playerX + nx * heroClass.baseSpeed * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
@@ -730,8 +854,46 @@ class EldoriaWorldEngine {
                 }
             } else if (autoHuntEnabled) {
                 stepAutoHunt(dt)
+                if (autoMoving) movedThisFrame = true
+            }
+
+            // Vertical 3D jump/gravity vs grounded 3D stride hop
+            if (playerZ > 0f && playerVz != 0f || playerVz > 0f) {
+                playerVz -= 24f * dt
+                playerZ += playerVz * dt
+                if (playerZ <= 0f) {
+                    if (playerVz < -2.4f) {
+                        playerSquashY = 0.78f
+                        spawnBurstParticles(playerX, playerY, 0.08f, Color(0xFFD6CFC2), count = 5, speed = 2.6f)
+                    }
+                    playerZ = 0f
+                    playerVz = 0f
+                }
+            } else if (movedThisFrame) {
+                walkPhase += dt * (9.5f + moveSpeedRatio * 3.5f)
+                playerZ = abs(sin(walkPhase)) * 0.14f
+                dustStepAccum += dt
+                if (dustStepAccum >= 0.23f) {
+                    dustStepAccum = 0f
+                    spawnDustPuff(playerX, playerY)
+                }
+            } else {
+                playerZ = max(0f, playerZ - dt * 2.5f)
             }
         }
+
+        isPlayerMoving = movedThisFrame
+        val screenFaceX = cos(facingAngle) - sin(facingAngle)
+        val targetSign = if (screenFaceX < -0.05f) -1f else 1f
+        playerScaleX += (targetSign - playerScaleX) * min(1f, dt * 16f)
+        val targetLean = when {
+            dashTimer > 0f -> 15f * targetSign
+            swingTimer > 0f -> 10.5f * targetSign
+            movedThisFrame -> 6.5f * targetSign
+            else -> 0f
+        }
+        playerLeanDeg += (targetLean - playerLeanDeg) * min(1f, dt * 14f)
+        playerSquashY += (1f - playerSquashY) * min(1f, dt * 13f)
 
         // Totems (Priest)
         val totemIter = totems.iterator()
@@ -794,6 +956,34 @@ class EldoriaWorldEngine {
 
             m.animPhase += dt * 3.5f
             if (m.hitFlash > 0f) m.hitFlash = max(0f, m.hitFlash - dt * 5f)
+            if (m.attackAnimTimer > 0f) m.attackAnimTimer = max(0f, m.attackAnimTimer - dt)
+            m.squashY += (1f - m.squashY) * min(1f, dt * 12f)
+
+            if (abs(m.knockVx) > 0.02f || abs(m.knockVy) > 0.02f) {
+                m.wx = (m.wx + m.knockVx * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
+                m.wy = (m.wy + m.knockVy * dt).coerceIn(2.2f, MAP_SIZE - 2.2f)
+                val kDecay = max(0f, 1f - 9.5f * dt)
+                m.knockVx *= kDecay
+                m.knockVy *= kDecay
+            }
+
+            if (m.wz > 0f || m.vz != 0f) {
+                m.vz -= 22f * dt
+                m.wz += m.vz * dt
+                if (m.wz <= 0f) {
+                    if (m.vz < -2.2f) m.squashY = 0.80f
+                    m.wz = 0f
+                    m.vz = 0f
+                }
+            }
+
+            val mScreenX = (playerX - m.wx) - (playerY - m.wy)
+            if (abs(mScreenX) > 0.08f) {
+                m.targetFacingScreenX = if (mScreenX < 0f) -1f else 1f
+            }
+            m.facingScreenX += (m.targetFacingScreenX - m.facingScreenX) * min(1f, dt * 12f)
+            m.isMoving = false
+
             if (m.freezeTimer > 0f) m.freezeTimer = max(0f, m.freezeTimer - dt)
             if (m.burnTimer > 0f) {
                 val prevSec = m.burnTimer.toInt()
@@ -816,8 +1006,16 @@ class EldoriaWorldEngine {
 
             if (m.telegraphTimer > 0f) {
                 m.telegraphTimer -= dt
+                val fillRatio = 1f - (m.telegraphTimer / m.telegraphDuration).coerceIn(0f, 1f)
+                m.wz = max(m.wz, sin(fillRatio * PI).toFloat() * 0.72f)
                 if (m.telegraphTimer <= 0f) {
-                    rings += GroundRingVfx(m.telegraphX, m.telegraphY, m.telegraphRadius, 0f, 0.35f, m.accentColor, filled = true)
+                    m.wz = 0f
+                    m.vz = 0f
+                    m.squashY = 0.74f
+                    rings += GroundRingVfx(m.telegraphX, m.telegraphY, m.telegraphRadius, 0f, 0.38f, m.accentColor, filled = true)
+                    impacts += ImpactVfx(m.telegraphX, m.telegraphY, 0.3f, m.accentColor, intensity = 1.65f)
+                    spawnBurstParticles(m.telegraphX, m.telegraphY, 0.25f, m.accentColor, count = 14, speed = 5.4f)
+                    screenShake = max(screenShake, 4.5f)
                     if (hypot(playerX - m.telegraphX, playerY - m.telegraphY) <= m.telegraphRadius && dashTimer <= 0f) {
                         damagePlayer((18f + m.level * 3.5f))
                     }
@@ -832,6 +1030,7 @@ class EldoriaWorldEngine {
                     val moveSpd = (if (m.isBoss) 2.2f else 2.6f) * speedMult
                     m.wx += nx * moveSpd * dt
                     m.wy += ny * moveSpd * dt
+                    m.isMoving = true
                 } else if (m.attackCooldown <= 0f) {
                     if (m.isBoss) {
                         m.telegraphDuration = 1.15f
@@ -841,6 +1040,21 @@ class EldoriaWorldEngine {
                         m.telegraphY = playerY
                     } else {
                         m.attackCooldown = 1.7f
+                        m.attackAnimTimer = 0.26f
+                        m.squashY = 1.16f
+                        val ang = atan2(playerY - m.wy, playerX - m.wx)
+                        m.knockVx = cos(ang) * 2.4f
+                        m.knockVy = sin(ang) * 2.4f
+                        slashArcs += SlashArcVfx(
+                            wx = m.wx,
+                            wy = m.wy,
+                            wz = 0.55f,
+                            facingAngle = ang,
+                            radius = 1.25f,
+                            style = SlashStyle.ARC_CW,
+                            color = m.accentColor,
+                            duration = 0.22f
+                        )
                         if (dashTimer <= 0f) {
                             damagePlayer(8f + m.level * 1.8f)
                         }
@@ -854,6 +1068,7 @@ class EldoriaWorldEngine {
                 if (homeDist > 0.3f) {
                     m.wx += (dx / homeDist) * 1.5f * dt
                     m.wy += (dy / homeDist) * 1.5f * dt
+                    m.isMoving = true
                 }
             }
         }
@@ -957,6 +1172,44 @@ class EldoriaWorldEngine {
             if (r.age >= r.duration) ringIter.remove()
         }
 
+        val slashIter = slashArcs.iterator()
+        while (slashIter.hasNext()) {
+            val s = slashIter.next()
+            s.age += dt
+            if (s.age >= s.duration) slashIter.remove()
+        }
+
+        val impactIter = impacts.iterator()
+        while (impactIter.hasNext()) {
+            val imp = impactIter.next()
+            imp.age += dt
+            if (imp.age >= imp.duration) impactIter.remove()
+        }
+
+        val ghostIter = afterimages.iterator()
+        while (ghostIter.hasNext()) {
+            val g = ghostIter.next()
+            g.age += dt
+            if (g.age >= g.duration) ghostIter.remove()
+        }
+
+        val particleIter = particles.iterator()
+        while (particleIter.hasNext()) {
+            val p = particleIter.next()
+            p.age += dt
+            p.vz -= p.gravity * dt
+            p.wx += p.vx * dt
+            p.wy += p.vy * dt
+            p.wz += p.vz * dt
+            if (p.wz < 0f) {
+                p.wz = 0f
+                p.vz = -p.vz * 0.42f
+                p.vx *= 0.72f
+                p.vy *= 0.72f
+            }
+            if (p.age >= p.duration) particleIter.remove()
+        }
+
         val textIter = floatingTexts.iterator()
         while (textIter.hasNext()) {
             val ft = textIter.next()
@@ -979,7 +1232,7 @@ class EldoriaWorldEngine {
 
     fun triggerBasicAttack() {
         if (attackCooldown > 0f) return
-        swingTimer = 0.24f
+        swingTimer = 0.26f
         attackCooldown = if (heroClass == HeroClass.SHADOW) 0.28f else 0.38f
         comboStep = (comboStep + 1) % 3
 
@@ -991,10 +1244,29 @@ class EldoriaWorldEngine {
 
         val isComboFinisher = comboStep == 2
         val dmg = playerAttackPower() * (if (isComboFinisher) 1.45f else 1.0f)
+        val vfxColor = if (runeElement != RuneElement.NONE) runeElement.color else heroClass.accentColor
+
+        val lungeForce = if (heroClass == HeroClass.MAGE || heroClass == HeroClass.PRIEST) 1.6f else if (isComboFinisher) 5.2f else 3.0f
+        playerLungeVx = cos(facingAngle) * lungeForce
+        playerLungeVy = sin(facingAngle) * lungeForce
+        playerSquashY = if (isComboFinisher) 1.18f else 0.87f
+        if (isComboFinisher && heroClass != HeroClass.MAGE && heroClass != HeroClass.PRIEST) {
+            playerVz = 5.4f
+        }
 
         if (heroClass == HeroClass.MAGE || heroClass == HeroClass.PRIEST) {
             val dirX = cos(facingAngle)
             val dirY = sin(facingAngle)
+            slashArcs += SlashArcVfx(
+                wx = playerX + dirX * 0.4f,
+                wy = playerY + dirY * 0.4f,
+                wz = playerZ + 0.7f,
+                facingAngle = facingAngle,
+                radius = 1.1f,
+                style = SlashStyle.THRUST,
+                color = vfxColor,
+                duration = 0.20f
+            )
             projectiles += ProjectileVfx(
                 wx = playerX + dirX * 0.5f,
                 wy = playerY + dirY * 0.5f,
@@ -1014,12 +1286,27 @@ class EldoriaWorldEngine {
         } else {
             val arcCenterX = playerX + cos(facingAngle) * 1.1f
             val arcCenterY = playerY + sin(facingAngle) * 1.1f
-            rings += GroundRingVfx(arcCenterX, arcCenterY, 1.6f, 0f, 0.22f, heroClass.accentColor)
-            val hitList = monsters.filter { hypot(it.wx - arcCenterX, it.wy - arcCenterY) <= 1.9f }
+            val slashStyle = when (comboStep) {
+                0 -> SlashStyle.ARC_CW
+                1 -> SlashStyle.ARC_CCW
+                else -> SlashStyle.WHIRLWIND
+            }
+            slashArcs += SlashArcVfx(
+                wx = playerX,
+                wy = playerY,
+                wz = playerZ + 0.62f,
+                facingAngle = facingAngle,
+                radius = if (isComboFinisher) 2.1f else 1.7f,
+                style = slashStyle,
+                color = vfxColor,
+                duration = if (isComboFinisher) 0.28f else 0.22f
+            )
+            rings += GroundRingVfx(arcCenterX, arcCenterY, if (isComboFinisher) 1.95f else 1.55f, 0f, 0.24f, vfxColor)
+            val hitList = monsters.filter { hypot(it.wx - arcCenterX, it.wy - arcCenterY) <= 1.95f }
             hitList.forEach { m ->
                 if (runeElement == RuneElement.ICE) m.freezeTimer = 2.5f
                 if (runeElement == RuneElement.FIRE) m.burnTimer = 3.0f
-                applyDamageToMonster(m, dmg, if (isComboFinisher) 26f else 12f, heroClass.accentColor, isCrit = isComboFinisher)
+                applyDamageToMonster(m, dmg, if (isComboFinisher) 26f else 12f, vfxColor, isCrit = isComboFinisher)
             }
             if (hitList.isNotEmpty()) {
                 resource = min(maxResource, resource + 14f)
@@ -1031,7 +1318,9 @@ class EldoriaWorldEngine {
         if (dashCooldown > 0f) return
         dashCooldown = 1.6f
         dashTimer = 0.18f
+        dashGhostAccum = 0f
         swingTimer = 0f
+        playerSquashY = 1.16f
         if (hypot(joyX, joyY) > 0.1f) {
             val wx = joyX + joyY
             val wy = joyY - joyX
@@ -1043,7 +1332,9 @@ class EldoriaWorldEngine {
             dashDirX = cos(facingAngle)
             dashDirY = sin(facingAngle)
         }
+        afterimages += AfterimageGhost(playerX, playerY, playerZ, playerScaleX, Color(0xFF38D9E8))
         rings += GroundRingVfx(playerX, playerY, 1.3f, 0f, 0.28f, Color(0xFF38D9E8))
+        spawnBurstParticles(playerX, playerY, 0.25f, Color(0xFF38D9E8), count = 8, speed = 4.2f)
     }
 
     fun castSkill(skillIndex: Int) {
@@ -1061,7 +1352,8 @@ class EldoriaWorldEngine {
 
         resource -= spec.resourceCost
         skillCooldowns[skillIndex] = spec.cooldownSec
-        swingTimer = 0.3f
+        swingTimer = 0.32f
+        playerSquashY = 1.2f
 
         val nearest = findNearestMonster(7.0f)
         if (nearest != null) {
@@ -1077,25 +1369,39 @@ class EldoriaWorldEngine {
                 0 -> {
                     val tx = playerX + cos(facingAngle) * 1.4f
                     val ty = playerY + sin(facingAngle) * 1.4f
+                    playerLungeVx = cos(facingAngle) * 4.5f
+                    playerLungeVy = sin(facingAngle) * 4.5f
+                    slashArcs += SlashArcVfx(playerX, playerY, 0.65f, facingAngle, 2.2f, SlashStyle.THRUST, fxColor, duration = 0.26f)
+                    impacts += ImpactVfx(tx, ty, 0.4f, fxColor, intensity = 1.35f)
                     rings += GroundRingVfx(tx, ty, 2.3f, 0f, 0.35f, fxColor, filled = true)
                     hitArea(tx, ty, 2.4f, atk * 1.6f, spec.staggerPower, fxColor, crit = true)
                     screenShake = 3f
                 }
                 1 -> {
+                    playerVz = 4.8f
+                    slashArcs += SlashArcVfx(playerX, playerY, 0.7f, facingAngle, 2.9f, SlashStyle.WHIRLWIND, fxColor, duration = 0.34f)
                     rings += GroundRingVfx(playerX, playerY, 2.9f, 0f, 0.32f, fxColor)
                     hitArea(playerX, playerY, 3.0f, atk * 1.85f, spec.staggerPower, fxColor, crit = false)
                 }
                 2 -> {
                     shield = 95f + heroLevel * 14f
                     shieldTimer = 5.0f
+                    impacts += ImpactVfx(playerX, playerY, 0.7f, fxColor, intensity = 1.2f)
+                    spawnBurstParticles(playerX, playerY, 0.5f, fxColor, count = 10, speed = 3.8f)
                     rings += GroundRingVfx(playerX, playerY, 3.5f, 0f, 0.5f, fxColor)
                     floatingTexts += FloatingText(playerX, playerY, 1.5f, "KALKAN!", fxColor, 0f, 1.0f, true)
                 }
                 3 -> {
+                    afterimages += AfterimageGhost(playerX, playerY, playerZ, playerScaleX, fxColor, duration = 0.35f)
                     val tx = nearest?.wx ?: (playerX + cos(facingAngle) * 2.2f)
                     val ty = nearest?.wy ?: (playerY + sin(facingAngle) * 2.2f)
                     playerX = tx.coerceIn(2.5f, MAP_SIZE - 2.5f)
                     playerY = ty.coerceIn(2.5f, MAP_SIZE - 2.5f)
+                    playerZ = 0.85f
+                    playerVz = -6.0f
+                    slashArcs += SlashArcVfx(playerX, playerY, 0.65f, facingAngle, 3.4f, SlashStyle.WHIRLWIND, fxColor, duration = 0.38f)
+                    impacts += ImpactVfx(playerX, playerY, 0.45f, fxColor, intensity = 1.8f)
+                    spawnBurstParticles(playerX, playerY, 0.3f, fxColor, count = 16, speed = 5.5f)
                     rings += GroundRingVfx(playerX, playerY, 3.8f, 0f, 0.55f, fxColor, filled = true)
                     hitArea(playerX, playerY, 3.8f, atk * 2.75f, spec.staggerPower, fxColor, crit = true)
                     screenShake = 6f
@@ -1105,13 +1411,20 @@ class EldoriaWorldEngine {
                 0 -> {
                     val tx = playerX + cos(facingAngle) * 1.3f
                     val ty = playerY + sin(facingAngle) * 1.3f
+                    playerLungeVx = cos(facingAngle) * 5.2f
+                    playerLungeVy = sin(facingAngle) * 5.2f
+                    slashArcs += SlashArcVfx(playerX, playerY, 0.6f, facingAngle, 2.0f, SlashStyle.ARC_CW, fxColor, duration = 0.22f)
+                    slashArcs += SlashArcVfx(playerX, playerY, 0.65f, facingAngle, 2.1f, SlashStyle.ARC_CCW, Color.White, duration = 0.24f)
                     rings += GroundRingVfx(tx, ty, 2.0f, 0f, 0.25f, fxColor)
                     hitArea(tx, ty, 2.2f, atk * 1.8f, spec.staggerPower, fxColor, crit = true)
                 }
                 1 -> {
                     if (nearest != null) {
+                        afterimages += AfterimageGhost(playerX, playerY, playerZ, playerScaleX, fxColor, duration = 0.36f)
                         playerX = (nearest.wx - cos(facingAngle) * 1.1f).coerceIn(2.5f, MAP_SIZE - 2.5f)
                         playerY = (nearest.wy - sin(facingAngle) * 1.1f).coerceIn(2.5f, MAP_SIZE - 2.5f)
+                        playerVz = 4.2f
+                        slashArcs += SlashArcVfx(playerX, playerY, 0.65f, facingAngle, 1.9f, SlashStyle.THRUST, fxColor, duration = 0.25f)
                         rings += GroundRingVfx(nearest.wx, nearest.wy, 1.8f, 0f, 0.35f, fxColor, filled = true)
                         applyDamageToMonster(nearest, atk * 2.2f, spec.staggerPower, fxColor, isCrit = true)
                     }
@@ -1136,6 +1449,10 @@ class EldoriaWorldEngine {
                     }
                 }
                 3 -> {
+                    playerVz = 5.6f
+                    slashArcs += SlashArcVfx(playerX, playerY, 0.65f, facingAngle, 3.2f, SlashStyle.WHIRLWIND, fxColor, duration = 0.36f)
+                    impacts += ImpactVfx(playerX, playerY, 0.6f, fxColor, intensity = 1.6f)
+                    spawnBurstParticles(playerX, playerY, 0.5f, fxColor, count = 14, speed = 5.0f)
                     rings += GroundRingVfx(playerX, playerY, 3.6f, 0f, 0.45f, fxColor, filled = true)
                     hitArea(playerX, playerY, 3.6f, atk * 2.85f, spec.staggerPower, fxColor, crit = true)
                     screenShake = 5f
@@ -1143,6 +1460,7 @@ class EldoriaWorldEngine {
             }
             HeroClass.MAGE -> when (skillIndex) {
                 0 -> {
+                    slashArcs += SlashArcVfx(playerX, playerY, 0.8f, facingAngle, 1.3f, SlashStyle.THRUST, fxColor, duration = 0.22f)
                     projectiles += ProjectileVfx(
                         wx = playerX,
                         wy = playerY,
@@ -1161,6 +1479,8 @@ class EldoriaWorldEngine {
                 1 -> {
                     val tx = nearest?.wx ?: (playerX + cos(facingAngle) * 3.0f)
                     val ty = nearest?.wy ?: (playerY + sin(facingAngle) * 3.0f)
+                    impacts += ImpactVfx(tx, ty, 0.45f, fxColor, intensity = 1.4f)
+                    spawnBurstParticles(tx, ty, 0.35f, fxColor, count = 12, speed = 4.6f)
                     rings += GroundRingVfx(tx, ty, 3.4f, 0f, 0.55f, fxColor, filled = true)
                     monsters.filter { hypot(it.wx - tx, it.wy - ty) <= 3.4f }.forEach { m ->
                         m.freezeTimer = 4.5f
@@ -1170,6 +1490,8 @@ class EldoriaWorldEngine {
                 2 -> {
                     val tx = nearest?.wx ?: (playerX + cos(facingAngle) * 3.5f)
                     val ty = nearest?.wy ?: (playerY + sin(facingAngle) * 3.5f)
+                    impacts += ImpactVfx(tx, ty, 0.7f, fxColor, intensity = 1.5f)
+                    spawnBurstParticles(tx, ty, 0.6f, fxColor, count = 14, speed = 5.2f)
                     rings += GroundRingVfx(tx, ty, 3.2f, 0f, 0.35f, fxColor)
                     monsters.filter { hypot(it.wx - tx, it.wy - ty) <= 3.5f }.forEach { m ->
                         val isFrozen = m.freezeTimer > 0f
@@ -1182,8 +1504,11 @@ class EldoriaWorldEngine {
                     screenShake = 3f
                 }
                 3 -> {
+                    playerVz = 4.2f
                     val tx = nearest?.wx ?: (playerX + cos(facingAngle) * 3.5f)
                     val ty = nearest?.wy ?: (playerY + sin(facingAngle) * 3.5f)
+                    impacts += ImpactVfx(tx, ty, 0.55f, fxColor, intensity = 2.0f)
+                    spawnBurstParticles(tx, ty, 0.5f, fxColor, count = 20, speed = 6.2f)
                     rings += GroundRingVfx(tx, ty, 4.2f, 0f, 0.65f, fxColor, filled = true)
                     hitArea(tx, ty, 4.2f, atk * 3.0f, spec.staggerPower, fxColor, crit = true)
                     screenShake = 7f
@@ -1191,6 +1516,7 @@ class EldoriaWorldEngine {
             }
             HeroClass.PRIEST -> when (skillIndex) {
                 0 -> {
+                    slashArcs += SlashArcVfx(playerX, playerY, 0.8f, facingAngle, 1.3f, SlashStyle.THRUST, fxColor, duration = 0.22f)
                     projectiles += ProjectileVfx(
                         wx = playerX,
                         wy = playerY,
@@ -1209,17 +1535,23 @@ class EldoriaWorldEngine {
                 1 -> {
                     val heal = maxHp * 0.25f
                     hp = min(maxHp, hp + heal)
+                    impacts += ImpactVfx(playerX, playerY, 0.6f, fxColor, intensity = 1.3f)
+                    spawnBurstParticles(playerX, playerY, 0.4f, fxColor, count = 12, speed = 4.0f)
                     floatingTexts += FloatingText(playerX, playerY, 1.4f, "+${heal.toInt()} CAN", fxColor, 0f, 1.0f, true)
                     rings += GroundRingVfx(playerX, playerY, 3.4f, 0f, 0.5f, fxColor, filled = true)
                     hitArea(playerX, playerY, 3.4f, atk * 1.4f, spec.staggerPower, fxColor, crit = false)
                 }
                 2 -> {
                     totems += ActiveTotem(playerX, playerY, life = 6.0f, pulseTimer = 0.2f)
+                    spawnBurstParticles(playerX, playerY, 0.3f, fxColor, count = 10, speed = 3.6f)
                     rings += GroundRingVfx(playerX, playerY, 2.2f, 0f, 0.4f, fxColor)
                 }
                 3 -> {
+                    playerVz = 5.0f
                     shield = 110f + heroLevel * 12f
                     shieldTimer = 6.0f
+                    impacts += ImpactVfx(playerX, playerY, 0.75f, fxColor, intensity = 1.85f)
+                    spawnBurstParticles(playerX, playerY, 0.6f, fxColor, count = 18, speed = 5.6f)
                     rings += GroundRingVfx(playerX, playerY, 4.0f, 0f, 0.6f, fxColor, filled = true)
                     hitArea(playerX, playerY, 4.0f, atk * 2.3f, spec.staggerPower, fxColor, crit = true)
                     screenShake = 4f
@@ -1251,6 +1583,51 @@ class EldoriaWorldEngine {
         }
     }
 
+    private fun spawnDustPuff(wx: Float, wy: Float) {
+        repeat(2) {
+            val ang = Random.nextFloat() * 6.28f
+            val spd = 0.8f + Random.nextFloat() * 1.0f
+            particles += ParticleVfx(
+                wx = wx + (Random.nextFloat() - 0.5f) * 0.28f,
+                wy = wy + (Random.nextFloat() - 0.5f) * 0.28f,
+                wz = 0.06f,
+                vx = cos(ang) * spd,
+                vy = sin(ang) * spd,
+                vz = 1.0f + Random.nextFloat() * 0.9f,
+                color = Color(0xFFD6CFC2),
+                size = 3.8f + Random.nextFloat() * 2.5f,
+                gravity = 4.5f,
+                duration = 0.34f
+            )
+        }
+    }
+
+    private fun spawnBurstParticles(
+        wx: Float,
+        wy: Float,
+        wz: Float,
+        color: Color,
+        count: Int = 8,
+        speed: Float = 4.4f
+    ) {
+        repeat(count) {
+            val ang = Random.nextFloat() * 6.28f
+            val spd = speed * (0.45f + Random.nextFloat() * 0.75f)
+            particles += ParticleVfx(
+                wx = wx,
+                wy = wy,
+                wz = wz,
+                vx = cos(ang) * spd,
+                vy = sin(ang) * spd,
+                vz = 2.4f + Random.nextFloat() * 3.8f,
+                color = if (it % 3 == 0) Color.White else color,
+                size = 3.5f + Random.nextFloat() * 3.8f,
+                gravity = 15f,
+                duration = 0.32f + Random.nextFloat() * 0.22f
+            )
+        }
+    }
+
     private fun applyDamageToMonster(
         m: MonsterEntity,
         rawDamage: Float,
@@ -1263,7 +1640,34 @@ class EldoriaWorldEngine {
         val finalDmg = max(1f, rawDamage * staggerBonus)
         m.hp -= finalDmg
         m.hitFlash = 1.0f
+        m.squashY = if (isCrit || staggerBonus > 1f) 0.72f else 0.82f
         focusedMonsterId = m.id
+
+        if (!m.isDummy) {
+            val kbAng = atan2(m.wy - playerY, m.wx - playerX)
+            val kbForce = if (m.isBoss) 1.4f else if (isCrit) 4.4f else 2.8f
+            m.knockVx = cos(kbAng) * kbForce
+            m.knockVy = sin(kbAng) * kbForce
+            if (isCrit || staggerBonus > 1f) {
+                m.vz = max(m.vz, if (m.isBoss) 1.8f else 3.4f)
+            }
+        }
+
+        impacts += ImpactVfx(
+            wx = m.wx,
+            wy = m.wy,
+            wz = m.wz + 0.65f,
+            color = if (staggerBonus > 1f) Color(0xFFFACC15) else color,
+            intensity = if (isCrit || staggerBonus > 1f) 1.45f else 1.0f
+        )
+        spawnBurstParticles(
+            wx = m.wx,
+            wy = m.wy,
+            wz = m.wz + 0.6f,
+            color = if (staggerBonus > 1f) Color(0xFFFACC15) else color,
+            count = if (isCrit) 10 else 6,
+            speed = if (isCrit) 5.2f else 3.8f
+        )
 
         if (runeElement == RuneElement.HOLY) {
             hp = min(maxHp, hp + 6f)
@@ -1274,7 +1678,9 @@ class EldoriaWorldEngine {
             if (m.stagger <= 0f) {
                 m.stagger = 0f
                 m.staggerTimer = 2.6f
+                m.vz = max(m.vz, 4.2f)
                 screenShake = 4f
+                impacts += ImpactVfx(m.wx, m.wy, 0.7f, Color(0xFFFACC15), intensity = 1.8f)
                 floatingTexts += FloatingText(m.wx, m.wy, 2.0f, "DENGE KIRILDI!", Color(0xFFFACC15), 0f, 1.15f, true)
             }
         }
@@ -1297,10 +1703,15 @@ class EldoriaWorldEngine {
             val absorbed = min(shield, remaining)
             shield -= absorbed
             remaining -= absorbed
+            impacts += ImpactVfx(playerX, playerY, playerZ + 0.65f, Color(0xFF38D9E8), intensity = 0.95f)
+            spawnBurstParticles(playerX, playerY, playerZ + 0.65f, Color(0xFF38D9E8), count = 5, speed = 3.4f)
         }
         if (remaining > 0f) {
             hp -= remaining
             screenShake = 3.5f
+            playerSquashY = 0.78f
+            impacts += ImpactVfx(playerX, playerY, playerZ + 0.65f, Color(0xFFEF4444), intensity = 1.1f)
+            spawnBurstParticles(playerX, playerY, playerZ + 0.65f, Color(0xFFEF4444), count = 7, speed = 4.0f)
             floatingTexts += FloatingText(playerX, playerY, 1.4f, "-${remaining.toInt()}", Color(0xFFD9534F), 0f)
             if (hp <= 0f) {
                 // Respawn safely back in Valengrad like classic MMORPG resurrection
@@ -1318,7 +1729,9 @@ class EldoriaWorldEngine {
             killsGained = 1L,
             bossKilled = m.isBoss
         )
-        rings += GroundRingVfx(m.wx, m.wy, 2.2f, 0f, 0.4f, m.accentColor)
+        rings += GroundRingVfx(m.wx, m.wy, if (m.isBoss) 3.4f else 2.2f, 0f, 0.45f, m.accentColor)
+        impacts += ImpactVfx(m.wx, m.wy, 0.7f, m.accentColor, intensity = if (m.isBoss) 2.2f else 1.55f)
+        spawnBurstParticles(m.wx, m.wy, 0.65f, m.accentColor, count = if (m.isBoss) 22 else 14, speed = if (m.isBoss) 6.4f else 4.8f)
 
         // Drop glowing loot orb on chance or guaranteed on Boss
         val shouldDropItem = m.isBoss || Random.nextFloat() < 0.35f
