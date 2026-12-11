@@ -43,7 +43,12 @@ data class IsoProp(
 
 enum class PropType {
     PINE_TREE,
+    OAK_TREE,
     STONE_PILLAR,
+    CASTLE_ARCH,
+    CASTLE_WALL,
+    BANNER,
+    LIGHTPOST,
     PORTAL_RING,
     FORGE_ANVIL,
     ICE_CRYSTAL,
@@ -51,6 +56,18 @@ enum class PropType {
     NPC_ELDER,
     NPC_SMITH,
     NPC_GUARD
+}
+
+data class IsoMetrics(
+    val tileW: Float,
+    val tileH: Float,
+    val zScale: Float
+)
+
+enum class CameraZoomPreset(val labelTr: String, val zoom: Float) {
+    CLOSE("Yakın", 1.46f),
+    MEDIUM("Orta", 1.24f),
+    WIDE("Geniş", 0.90f)
 }
 
 data class MonsterEntity(
@@ -174,16 +191,39 @@ data class HudSnapshot(
     val comboStep: Int,
     val autoHuntEnabled: Boolean,
     val autoHuntStatus: String,
-    val dungeonRun: DungeonRunSnapshot?
+    val dungeonRun: DungeonRunSnapshot?,
+    val cameraZoomLabel: String = "Orta"
 )
 
 class EldoriaWorldEngine {
     companion object {
         const val MAP_SIZE = 22
-        const val TILE_W = 68f
-        const val TILE_H = 34f
-        const val Z_SCALE = 26f
+        const val MIN_ZOOM = 0.78f
+        const val MAX_ZOOM = 1.68f
     }
+
+    var cameraZoom: Float = CameraZoomPreset.MEDIUM.zoom
+        private set
+
+    fun adjustCameraZoom(zoomFactor: Float) {
+        cameraZoom = (cameraZoom * zoomFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
+    }
+
+    fun cycleCameraZoom() {
+        cameraZoom = when {
+            cameraZoom < 1.05f -> CameraZoomPreset.MEDIUM.zoom
+            cameraZoom < 1.35f -> CameraZoomPreset.CLOSE.zoom
+            else -> CameraZoomPreset.WIDE.zoom
+        }
+    }
+
+    fun currentZoomLabel(): String = when {
+        cameraZoom >= 1.35f -> CameraZoomPreset.CLOSE.labelTr
+        cameraZoom <= 1.05f -> CameraZoomPreset.WIDE.labelTr
+        else -> CameraZoomPreset.MEDIUM.labelTr
+    }
+
+    fun isAutoMoving(): Boolean = autoMoving
 
     var zone: WorldZone = WorldZone.VALENGRAD
         private set
@@ -308,18 +348,27 @@ class EldoriaWorldEngine {
 
         when (targetZone) {
             WorldZone.VALENGRAD -> {
-                props += IsoProp("portal_top", 11f, 3.5f, 0f, PropType.PORTAL_RING, "Bölge Portalı")
-                props += IsoProp("npc_elder", 9.5f, 8.2f, 0f, PropType.NPC_ELDER, "Kâhin Alaric")
+                props += IsoProp("arch_gate", 11f, 2.3f, 0f, PropType.CASTLE_ARCH)
+                props += IsoProp("wall_l", 7.4f, 2.3f, 0f, PropType.CASTLE_WALL)
+                props += IsoProp("wall_r", 14.6f, 2.3f, 0f, PropType.CASTLE_WALL)
+                props += IsoProp("banner_l", 9.4f, 2.8f, 0f, PropType.BANNER)
+                props += IsoProp("banner_r", 12.6f, 2.8f, 0f, PropType.BANNER)
+                props += IsoProp("portal_top", 11f, 3.6f, 0f, PropType.PORTAL_RING, "Bölge Portalı")
+                props += IsoProp("npc_elder", 9.4f, 8.2f, 0f, PropType.NPC_ELDER, "Kâhin Alaric")
                 props += IsoProp("forge", 15.2f, 9.5f, 0f, PropType.FORGE_ANVIL, "Demirci Torin")
-                props += IsoProp("npc_smith", 14.3f, 9.5f, 0f, PropType.NPC_SMITH, "")
-                props += IsoProp("guard_l", 8.5f, 4.5f, 0f, PropType.NPC_GUARD, "Muhafız")
-                props += IsoProp("guard_r", 13.5f, 4.5f, 0f, PropType.NPC_GUARD, "Muhafız")
-                props += IsoProp("p1", 6f, 6f, 0f, PropType.STONE_PILLAR)
-                props += IsoProp("p2", 16f, 6f, 0f, PropType.STONE_PILLAR)
-                props += IsoProp("p3", 6f, 16f, 0f, PropType.STONE_PILLAR)
-                props += IsoProp("p4", 16f, 16f, 0f, PropType.STONE_PILLAR)
+                props += IsoProp("npc_smith", 14.2f, 9.5f, 0f, PropType.NPC_SMITH, "")
+                props += IsoProp("guard_l", 8.5f, 4.6f, 0f, PropType.NPC_GUARD, "Muhafız")
+                props += IsoProp("guard_r", 13.5f, 4.6f, 0f, PropType.NPC_GUARD, "Muhafız")
+                props += IsoProp("lamp_1", 9.0f, 9.8f, 0f, PropType.LIGHTPOST)
+                props += IsoProp("lamp_2", 13.0f, 9.8f, 0f, PropType.LIGHTPOST)
+                props += IsoProp("lamp_3", 9.0f, 14.2f, 0f, PropType.LIGHTPOST)
+                props += IsoProp("lamp_4", 13.0f, 14.2f, 0f, PropType.LIGHTPOST)
+                props += IsoProp("p1", 5.5f, 6f, 0f, PropType.STONE_PILLAR)
+                props += IsoProp("p2", 16.5f, 6f, 0f, PropType.STONE_PILLAR)
                 props += IsoProp("t1", 3.5f, 9f, 0f, PropType.PINE_TREE)
-                props += IsoProp("t2", 18.5f, 12f, 0f, PropType.PINE_TREE)
+                props += IsoProp("t2", 18.5f, 12f, 0f, PropType.OAK_TREE)
+                props += IsoProp("t3", 4.5f, 16.5f, 0f, PropType.OAK_TREE)
+                props += IsoProp("t4", 17.5f, 16.5f, 0f, PropType.PINE_TREE)
                 // Training dummy in Valengrad so players can test combos immediately
                 monsters += MonsterEntity(
                     id = nextEntityId++,
@@ -346,7 +395,7 @@ class EldoriaWorldEngine {
                 listOf(
                     4f to 4f, 17f to 5f, 3.5f to 13f, 18f to 14f, 7f to 17f, 15f to 17f, 11f to 3f
                 ).forEachIndexed { idx, (x, y) ->
-                    props += IsoProp("pine_$idx", x, y, 0f, PropType.PINE_TREE)
+                    props += IsoProp("tree_$idx", x, y, 0f, if (idx % 2 == 0) PropType.PINE_TREE else PropType.OAK_TREE)
                 }
                 props += IsoProp("ruin_1", 7.5f, 8.5f, 0f, PropType.STONE_PILLAR)
                 props += IsoProp("ruin_2", 14.5f, 8.5f, 0f, PropType.STONE_PILLAR)
@@ -363,6 +412,9 @@ class EldoriaWorldEngine {
             }
             WorldZone.ASH_CITADEL -> {
                 props += IsoProp("portal_home", 11f, 18.5f, 0f, PropType.PORTAL_RING, "Valengrad Portalı")
+                props += IsoProp("citadel_arch", 11f, 2.6f, 0f, PropType.CASTLE_ARCH)
+                props += IsoProp("citadel_ban_l", 8.8f, 3.2f, 0f, PropType.BANNER)
+                props += IsoProp("citadel_ban_r", 13.2f, 3.2f, 0f, PropType.BANNER)
                 listOf(
                     5.5f to 5.5f, 16.5f to 5.5f, 5.5f to 15.5f, 16.5f to 15.5f
                 ).forEachIndexed { idx, (x, y) ->
@@ -1331,20 +1383,30 @@ class EldoriaWorldEngine {
             ?.takeIf { hypot(it.wx - playerX, it.wy - playerY) <= maxRange }
     }
 
+    fun computeIsoMetrics(canvasSize: Size): IsoMetrics {
+        val minDim = min(canvasSize.width, canvasSize.height).coerceAtLeast(360f)
+        val baseTileW = (minDim * 0.165f).coerceIn(130f, 212f)
+        val tileW = baseTileW * cameraZoom
+        val tileH = tileW * 0.5f
+        val zScale = tileW * 0.34f
+        return IsoMetrics(tileW = tileW, tileH = tileH, zScale = zScale)
+    }
+
     fun handleMapTap(screenTap: Offset, canvasSize: Size) {
+        val metrics = computeIsoMetrics(canvasSize)
         val camCenterX = canvasSize.width * 0.5f
-        val camCenterY = canvasSize.height * 0.46f
-        val camOffset = worldToIso(playerX, playerY, 0f)
+        val camCenterY = canvasSize.height * 0.48f
+        val camOffset = worldToIso(playerX, playerY, 0f, metrics)
         val dx = screenTap.x - camCenterX + camOffset.x
         val dy = screenTap.y - camCenterY + camOffset.y
 
         // Inverse isometric projection
-        val halfW = TILE_W * 0.5f
-        val halfH = TILE_H * 0.5f
+        val halfW = metrics.tileW * 0.5f
+        val halfH = metrics.tileH * 0.5f
         val wx = (dx / halfW + dy / halfH) * 0.5f
         val wy = (dy / halfH - dx / halfW) * 0.5f
         moveTarget = wx.coerceIn(2.2f, MAP_SIZE - 2.2f) to wy.coerceIn(2.2f, MAP_SIZE - 2.2f)
-        rings += GroundRingVfx(moveTarget!!.first, moveTarget!!.second, 0.7f, 0f, 0.35f, Color(0xFF38D9E8))
+        rings += GroundRingVfx(moveTarget!!.first, moveTarget!!.second, 0.75f, 0f, 0.35f, Color(0xFF38D9E8))
     }
 
     fun toggleAutoHunt() {
@@ -1507,468 +1569,18 @@ class EldoriaWorldEngine {
                     elapsedSec = dungeonElapsed.toInt(),
                     completed = dungeonCompleted
                 )
-            }
+            },
+            cameraZoomLabel = currentZoomLabel()
         )
     }
 
-    private fun worldToIso(wx: Float, wy: Float, wz: Float): Offset {
-        val sx = (wx - wy) * (TILE_W * 0.5f)
-        val sy = (wx + wy) * (TILE_H * 0.5f) - wz * Z_SCALE
+    fun worldToIso(wx: Float, wy: Float, wz: Float, metrics: IsoMetrics): Offset {
+        val sx = (wx - wy) * (metrics.tileW * 0.5f)
+        val sy = (wx + wy) * (metrics.tileH * 0.5f) - wz * metrics.zScale
         return Offset(sx, sy)
     }
 
-    fun render(scope: DrawScope, textMeasurer: TextMeasurer) {
-        with(scope) {
-            val shakeX = if (screenShake > 0f) (Random.nextFloat() - 0.5f) * screenShake * 3f else 0f
-            val shakeY = if (screenShake > 0f) (Random.nextFloat() - 0.5f) * screenShake * 3f else 0f
-            val camIso = worldToIso(playerX, playerY, 0f)
-            val originX = size.width * 0.5f - camIso.x + shakeX
-            val originY = size.height * 0.46f - camIso.y + shakeY
-
-            fun project(wx: Float, wy: Float, wz: Float = 0f): Offset {
-                val p = worldToIso(wx, wy, wz)
-                return Offset(originX + p.x, originY + p.y)
-            }
-
-            // Atmospheric sky/void background
-            val currentDungeon = activeDungeon
-            val bgColors = when {
-                currentDungeon != null -> listOf(Color(0xFF07060F), currentDungeon.floorColor)
-                zone == WorldZone.VALENGRAD -> listOf(Color(0xFF0D1422), Color(0xFF141E30))
-                zone == WorldZone.WHISPER_WOODS -> listOf(Color(0xFF091410), Color(0xFF12231B))
-                zone == WorldZone.FROST_PEAK -> listOf(Color(0xFF09131E), Color(0xFF12263A))
-                else -> listOf(Color(0xFF160A0A), Color(0xFF261111))
-            }
-            drawRect(brush = Brush.verticalGradient(bgColors))
-
-            // 1. 3D Isometric Terrain Tiles (Painter's Order: gx+gy ascending)
-            for (sum in 0..(MAP_SIZE * 2 - 2)) {
-                for (gx in 0 until MAP_SIZE) {
-                    val gy = sum - gx
-                    if (gy !in 0 until MAP_SIZE) continue
-                    val isEdge = gx <= 1 || gy <= 1 || gx >= MAP_SIZE - 2 || gy >= MAP_SIZE - 2
-                    val elev = if (isEdge) 0.45f else 0f
-                    val isRoad = (abs(gx - 11) <= 1 || abs(gy - 11) <= 1) && zone == WorldZone.VALENGRAD && currentDungeon == null
-                    val checker = (gx + gy) % 2 == 0
-
-                    val topColor = when {
-                        currentDungeon != null -> when {
-                            isEdge -> currentDungeon.wallColor
-                            checker -> currentDungeon.floorColor
-                            else -> currentDungeon.floorColor.copy(
-                                red = currentDungeon.floorColor.red * 0.84f,
-                                green = currentDungeon.floorColor.green * 0.84f,
-                                blue = currentDungeon.floorColor.blue * 0.84f
-                            )
-                        }
-                        zone == WorldZone.VALENGRAD -> when {
-                            isEdge -> Color(0xFF2B3548)
-                            isRoad -> if (checker) Color(0xFF3E4A61) else Color(0xFF374257)
-                            else -> if (checker) Color(0xFF243340) else Color(0xFF1E2B37)
-                        }
-                        zone == WorldZone.WHISPER_WOODS -> when {
-                            isEdge -> Color(0xFF22342A)
-                            else -> if (checker) Color(0xFF1F3E2D) else Color(0xFF1A3526)
-                        }
-                        zone == WorldZone.FROST_PEAK -> when {
-                            isEdge -> Color(0xFF2A4159)
-                            else -> if (checker) Color(0xFF2A4A68) else Color(0xFF233E58)
-                        }
-                        else -> when {
-                            isEdge -> Color(0xFF331B1B)
-                            (gx + gy) % 7 == 0 -> Color(0xFF522018)
-                            else -> if (checker) Color(0xFF2A191B) else Color(0xFF231416)
-                        }
-                    }
-
-                    drawIsoBlock(
-                        pTop = project(gx.toFloat(), gy.toFloat(), elev),
-                        pRight = project(gx + 1f, gy.toFloat(), elev),
-                        pBottom = project(gx + 1f, gy + 1f, elev),
-                        pLeft = project(gx.toFloat(), gy + 1f, elev),
-                        topColor = topColor,
-                        thickness = if (isEdge) 22f else 12f
-                    )
-                }
-            }
-
-            // 2. Ground Rings & Telegraphs
-            for (r in rings) {
-                val t = (r.age / r.duration).coerceIn(0f, 1f)
-                val curRad = r.maxRadius * (0.35f + 0.65f * t)
-                val center = project(r.wx, r.wy, 0.05f)
-                val rx = curRad * TILE_W * 0.5f
-                val ry = curRad * TILE_H * 0.5f
-                val alpha = (1f - t).coerceIn(0f, 1f)
-                if (r.filled) {
-                    drawOval(
-                        color = r.color.copy(alpha = alpha * 0.28f),
-                        topLeft = Offset(center.x - rx, center.y - ry),
-                        size = Size(rx * 2f, ry * 2f)
-                    )
-                }
-                drawOval(
-                    color = r.color.copy(alpha = alpha * 0.85f),
-                    topLeft = Offset(center.x - rx, center.y - ry),
-                    size = Size(rx * 2f, ry * 2f),
-                    style = Stroke(width = 3f)
-                )
-            }
-
-            for (m in monsters) {
-                if (m.telegraphTimer > 0f) {
-                    val center = project(m.telegraphX, m.telegraphY, 0.06f)
-                    val rx = m.telegraphRadius * TILE_W * 0.5f
-                    val ry = m.telegraphRadius * TILE_H * 0.5f
-                    val fillRatio = 1f - (m.telegraphTimer / m.telegraphDuration).coerceIn(0f, 1f)
-                    drawOval(
-                        color = Color(0xFFEF4444).copy(alpha = 0.22f),
-                        topLeft = Offset(center.x - rx, center.y - ry),
-                        size = Size(rx * 2f, ry * 2f)
-                    )
-                    drawOval(
-                        color = Color(0xFFEF4444).copy(alpha = 0.52f),
-                        topLeft = Offset(center.x - rx * fillRatio, center.y - ry * fillRatio),
-                        size = Size(rx * 2f * fillRatio, ry * 2f * fillRatio)
-                    )
-                    drawOval(
-                        color = Color(0xFFFCA5A5),
-                        topLeft = Offset(center.x - rx, center.y - ry),
-                        size = Size(rx * 2f, ry * 2f),
-                        style = Stroke(width = 2.5f)
-                    )
-                }
-            }
-
-            // 3. Depth-sorted 3D Entities (Props, Totems, Loot Orbs, Monsters, Player)
-            val drawables = mutableListOf<Pair<Float, () -> Unit>>()
-
-            for (prop in props) {
-                drawables += (prop.wx + prop.wy) to {
-                    drawProp(prop, ::project, textMeasurer)
-                }
-            }
-
-            for (totem in totems) {
-                drawables += (totem.wx + totem.wy) to {
-                    val base = project(totem.wx, totem.wy, 0f)
-                    val bob = sin(animTime * 5f) * 5f
-                    drawOval(Color.Black.copy(alpha = 0.35f), Offset(base.x - 16f, base.y - 8f), Size(32f, 16f))
-                    drawRect(Color(0xFF10B981), Offset(base.x - 6f, base.y - 36f + bob), Size(12f, 28f))
-                    drawCircle(Color(0xFF38D9E8), 10f, Offset(base.x, base.y - 42f + bob))
-                }
-            }
-
-            for (orb in lootOrbs) {
-                drawables += (orb.wx + orb.wy) to {
-                    val base = project(orb.wx, orb.wy, 0.25f + sin(orb.bobPhase) * 0.12f)
-                    val orbColor = orb.rarity?.color ?: Color(0xFFE4B858)
-                    drawOval(Color.Black.copy(alpha = 0.3f), Offset(base.x - 11f, base.y + 8f), Size(22f, 10f))
-                    drawCircle(orbColor.copy(alpha = 0.28f), 16f, base)
-                    drawCircle(orbColor, 8f, base)
-                    drawCircle(Color.White.copy(alpha = 0.8f), 3f, Offset(base.x - 2f, base.y - 2f))
-                }
-            }
-
-            for (m in monsters) {
-                drawables += (m.wx + m.wy) to {
-                    drawMonster(m, ::project, textMeasurer)
-                }
-            }
-
-            drawables += (playerX + playerY) to {
-                drawPlayer(::project)
-            }
-
-            drawables.sortBy { it.first }
-            for ((_, fn) in drawables) fn()
-
-            // 4. Projectiles
-            for (p in projectiles) {
-                val pos = project(p.wx, p.wy, p.wz)
-                drawCircle(p.color.copy(alpha = 0.32f), p.radius * 26f, pos)
-                drawCircle(p.color, p.radius * 14f, pos)
-                drawCircle(Color.White, p.radius * 6f, pos)
-            }
-
-            // 5. Floating Damage / Loot Text
-            for (ft in floatingTexts) {
-                val pos = project(ft.wx, ft.wy, ft.wz)
-                val alpha = (1f - (ft.age / ft.duration)).coerceIn(0f, 1f)
-                val layout = textMeasurer.measure(
-                    text = ft.text,
-                    style = TextStyle(
-                        fontSize = if (ft.isCrit) 16.sp else 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ft.color.copy(alpha = alpha)
-                    )
-                )
-                drawText(
-                    textLayoutResult = layout,
-                    topLeft = Offset(pos.x - layout.size.width * 0.5f, pos.y - layout.size.height * 0.5f)
-                )
-            }
-        }
-    }
-
-    private fun DrawScope.drawIsoBlock(
-        pTop: Offset,
-        pRight: Offset,
-        pBottom: Offset,
-        pLeft: Offset,
-        topColor: Color,
-        thickness: Float
-    ) {
-        val topPath = Path().apply {
-            moveTo(pTop.x, pTop.y)
-            lineTo(pRight.x, pRight.y)
-            lineTo(pBottom.x, pBottom.y)
-            lineTo(pLeft.x, pLeft.y)
-            close()
-        }
-        drawPath(topPath, topColor)
-        drawPath(topPath, Color.White.copy(alpha = 0.05f), style = Stroke(width = 1f))
-
-        // Left & Right 3D extruded faces
-        val leftFace = Path().apply {
-            moveTo(pLeft.x, pLeft.y)
-            lineTo(pBottom.x, pBottom.y)
-            lineTo(pBottom.x, pBottom.y + thickness)
-            lineTo(pLeft.x, pLeft.y + thickness)
-            close()
-        }
-        drawPath(leftFace, topColor.copy(red = topColor.red * 0.72f, green = topColor.green * 0.72f, blue = topColor.blue * 0.72f))
-
-        val rightFace = Path().apply {
-            moveTo(pBottom.x, pBottom.y)
-            lineTo(pRight.x, pRight.y)
-            lineTo(pRight.x, pRight.y + thickness)
-            lineTo(pBottom.x, pBottom.y + thickness)
-            close()
-        }
-        drawPath(rightFace, topColor.copy(red = topColor.red * 0.54f, green = topColor.green * 0.54f, blue = topColor.blue * 0.54f))
-    }
-
-    private fun DrawScope.drawProp(
-        prop: IsoProp,
-        project: (Float, Float, Float) -> Offset,
-        textMeasurer: TextMeasurer
-    ) {
-        val base = project(prop.wx, prop.wy, prop.wz)
-        when (prop.type) {
-            PropType.PINE_TREE -> {
-                drawOval(Color.Black.copy(alpha = 0.35f), Offset(base.x - 22f, base.y - 10f), Size(44f, 20f))
-                drawRect(Color(0xFF5C3A21), Offset(base.x - 5f, base.y - 26f), Size(10f, 26f))
-                for (tier in 0..2) {
-                    val yOff = -22f - tier * 18f
-                    val halfW = 24f - tier * 5f
-                    val tri = Path().apply {
-                        moveTo(base.x, base.y + yOff - 26f)
-                        lineTo(base.x + halfW, base.y + yOff)
-                        lineTo(base.x - halfW, base.y + yOff)
-                        close()
-                    }
-                    drawPath(tri, if (tier % 2 == 0) Color(0xFF1E5631) else Color(0xFF286E40))
-                }
-            }
-            PropType.STONE_PILLAR -> {
-                drawOval(Color.Black.copy(alpha = 0.35f), Offset(base.x - 18f, base.y - 8f), Size(36f, 16f))
-                drawRect(Color(0xFF475569), Offset(base.x - 12f, base.y - 54f), Size(12f, 54f))
-                drawRect(Color(0xFF334155), Offset(base.x, base.y - 54f), Size(12f, 54f))
-                drawRect(Color(0xFF64748B), Offset(base.x - 15f, base.y - 60f), Size(30f, 8f))
-            }
-            PropType.PORTAL_RING -> {
-                val pulse = 0.85f + 0.15f * sin(animTime * 4f)
-                drawOval(Color(0xFF38D9E8).copy(alpha = 0.25f * pulse), Offset(base.x - 36f, base.y - 18f), Size(72f, 36f))
-                drawOval(Color(0xFF38D9E8), Offset(base.x - 30f, base.y - 15f), Size(60f, 30f), style = Stroke(width = 3.5f))
-                drawCircle(Color(0xFF38D9E8).copy(alpha = 0.2f), 32f * pulse, Offset(base.x, base.y - 34f))
-                drawCircle(Color(0xFFE0F2FE), 14f, Offset(base.x, base.y - 34f + sin(animTime * 3f) * 4f), style = Stroke(width = 2.5f))
-            }
-            PropType.FORGE_ANVIL -> {
-                val glow = 0.7f + 0.3f * sin(animTime * 8f)
-                drawOval(Color.Black.copy(alpha = 0.4f), Offset(base.x - 20f, base.y - 9f), Size(40f, 18f))
-                drawRect(Color(0xFF3F3F46), Offset(base.x - 14f, base.y - 26f), Size(28f, 22f))
-                drawCircle(Color(0xFFF97316).copy(alpha = glow), 11f, Offset(base.x, base.y - 30f))
-            }
-            PropType.ICE_CRYSTAL -> {
-                drawOval(Color.Black.copy(alpha = 0.35f), Offset(base.x - 18f, base.y - 8f), Size(36f, 16f))
-                val shard = Path().apply {
-                    moveTo(base.x, base.y - 64f)
-                    lineTo(base.x + 14f, base.y - 16f)
-                    lineTo(base.x, base.y)
-                    lineTo(base.x - 14f, base.y - 16f)
-                    close()
-                }
-                drawPath(shard, Color(0xFF38BDF8).copy(alpha = 0.85f))
-            }
-            PropType.LAVA_BRAZIER -> {
-                drawOval(Color.Black.copy(alpha = 0.4f), Offset(base.x - 16f, base.y - 8f), Size(32f, 16f))
-                drawRect(Color(0xFF27272A), Offset(base.x - 10f, base.y - 32f), Size(20f, 32f))
-                drawCircle(Color(0xFFF97316), 12f + sin(animTime * 9f) * 2f, Offset(base.x, base.y - 38f))
-            }
-            PropType.NPC_ELDER, PropType.NPC_SMITH, PropType.NPC_GUARD -> {
-                val robeColor = when (prop.type) {
-                    PropType.NPC_ELDER -> Color(0xFF3B82F6)
-                    PropType.NPC_SMITH -> Color(0xFFD97706)
-                    else -> Color(0xFF64748B)
-                }
-                drawOval(Color.Black.copy(alpha = 0.35f), Offset(base.x - 14f, base.y - 7f), Size(28f, 14f))
-                drawRect(robeColor, Offset(base.x - 9f, base.y - 34f), Size(18f, 26f))
-                drawCircle(Color(0xFFF3D2B3), 8f, Offset(base.x, base.y - 42f))
-                if (prop.type == PropType.NPC_ELDER) {
-                    drawCircle(Color(0xFFE4B858), 4f, Offset(base.x, base.y - 58f + sin(animTime * 4f) * 2f))
-                }
-            }
-        }
-
-        if (prop.label.isNotEmpty()) {
-            val layout = textMeasurer.measure(
-                text = prop.label,
-                style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF3EFE6))
-            )
-            drawText(
-                textLayoutResult = layout,
-                topLeft = Offset(base.x - layout.size.width * 0.5f, base.y - 68f)
-            )
-        }
-    }
-
-    private fun DrawScope.drawMonster(
-        m: MonsterEntity,
-        project: (Float, Float, Float) -> Offset,
-        textMeasurer: TextMeasurer
-    ) {
-        val bob = if (m.isDummy) 0f else abs(sin(m.animPhase)) * 4f
-        val base = project(m.wx, m.wy, 0f)
-        val scale = if (m.isBoss) 1.55f else 1.0f
-        val bodyCol = when {
-            m.hitFlash > 0.2f -> Color.White
-            m.freezeTimer > 0f -> Color(0xFF7DD3FC)
-            else -> m.bodyColor
-        }
-
-        // Shadow
-        drawOval(
-            color = Color.Black.copy(alpha = 0.4f),
-            topLeft = Offset(base.x - 18f * scale, base.y - 9f * scale),
-            size = Size(36f * scale, 18f * scale)
-        )
-
-        // Boss aura ring
-        if (m.isBoss) {
-            drawOval(
-                color = m.accentColor.copy(alpha = 0.5f),
-                topLeft = Offset(base.x - 28f, base.y - 14f),
-                size = Size(56f, 28f),
-                style = Stroke(width = 2.5f)
-            )
-        }
-
-        // 3D Torso & Head
-        val bodyW = 20f * scale
-        val bodyH = 26f * scale
-        drawRect(
-            color = bodyCol,
-            topLeft = Offset(base.x - bodyW * 0.5f, base.y - bodyH - 8f - bob),
-            size = Size(bodyW, bodyH)
-        )
-        drawRect(
-            color = m.accentColor,
-            topLeft = Offset(base.x - bodyW * 0.5f, base.y - bodyH - 8f - bob),
-            size = Size(bodyW, 5f * scale)
-        )
-        drawCircle(
-            color = bodyCol.copy(alpha = 0.95f),
-            radius = 9f * scale,
-            center = Offset(base.x, base.y - bodyH - 16f - bob)
-        )
-
-        // Staggered stars indicator
-        if (m.staggerTimer > 0f) {
-            drawCircle(Color(0xFFFACC15), 5f, Offset(base.x - 10f, base.y - bodyH - 30f))
-            drawCircle(Color(0xFFFACC15), 5f, Offset(base.x + 10f, base.y - bodyH - 30f))
-        }
-
-        // Mini HP & Stagger bar
-        val barW = if (m.isBoss) 56f else 36f
-        val barTop = base.y - bodyH - 34f * scale
-        drawRect(Color(0xFF111827), Offset(base.x - barW * 0.5f, barTop), Size(barW, 5f))
-        val hpRatio = (m.hp / m.maxHp).coerceIn(0f, 1f)
-        drawRect(
-            color = if (m.isBoss) Color(0xFFF59E0B) else Color(0xFFEF4444),
-            topLeft = Offset(base.x - barW * 0.5f, barTop),
-            size = Size(barW * hpRatio, 5f)
-        )
-        if (m.isBoss) {
-            val stagRatio = (m.stagger / m.maxStagger).coerceIn(0f, 1f)
-            drawRect(Color(0xFF1F2937), Offset(base.x - barW * 0.5f, barTop + 6f), Size(barW, 3.5f))
-            drawRect(Color(0xFFFACC15), Offset(base.x - barW * 0.5f, barTop + 6f), Size(barW * stagRatio, 3.5f))
-        }
-
-        val label = textMeasurer.measure(
-            text = m.nameTr,
-            style = TextStyle(
-                fontSize = if (m.isBoss) 11.sp else 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (m.isBoss) Color(0xFFFDE68A) else Color(0xFFE5E7EB)
-            )
-        )
-        drawText(
-            textLayoutResult = label,
-            topLeft = Offset(base.x - label.size.width * 0.5f, barTop - 15f)
-        )
-    }
-
-    private fun DrawScope.drawPlayer(project: (Float, Float, Float) -> Offset) {
-        val moving = hypot(joyX, joyY) > 0.08f || moveTarget != null || autoMoving
-        val bob = if (moving) abs(sin(animTime * 11f)) * 4f else sin(animTime * 2.5f) * 1.5f
-        val base = project(playerX, playerY, playerZ)
-        val accent = heroClass.accentColor
-
-        // Shadow & class aura ring
-        drawOval(Color.Black.copy(alpha = 0.45f), Offset(base.x - 16f, base.y - 8f), Size(32f, 16f))
-        drawOval(accent.copy(alpha = 0.65f), Offset(base.x - 21f, base.y - 11f), Size(42f, 22f), style = Stroke(width = 2.5f))
-        if (autoHuntEnabled) {
-            val pulse = 1f + 0.12f * sin(animTime * 6f)
-            drawOval(
-                color = Color(0xFF38D9E8).copy(alpha = 0.7f),
-                topLeft = Offset(base.x - 27f * pulse, base.y - 14f * pulse),
-                size = Size(54f * pulse, 28f * pulse),
-                style = Stroke(width = 2f)
-            )
-        }
-
-        // Active shield bubble
-        if (shield > 0f) {
-            drawCircle(Color(0xFF38D9E8).copy(alpha = 0.22f), 28f, Offset(base.x, base.y - 22f))
-            drawCircle(Color(0xFF38D9E8).copy(alpha = 0.7f), 28f, Offset(base.x, base.y - 22f), style = Stroke(width = 2f))
-        }
-
-        // Cloak / Armor torso
-        drawRect(accent.copy(alpha = 0.85f), Offset(base.x - 9f, base.y - 34f - bob), Size(18f, 24f))
-        drawRect(Color(0xFF1F2937), Offset(base.x - 7f, base.y - 12f), Size(5f, 10f))
-        drawRect(Color(0xFF1F2937), Offset(base.x + 2f, base.y - 12f), Size(5f, 10f))
-
-        // Head / Helmet
-        drawCircle(Color(0xFFF5D0B5), 7.5f, Offset(base.x, base.y - 42f - bob))
-        drawArc(
-            color = accent,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = true,
-            topLeft = Offset(base.x - 8f, base.y - 50f - bob),
-            size = Size(16f, 12f)
-        )
-
-        // Weapon & Swing Arc
-        val swingAngleOffset = if (swingTimer > 0f) (0.24f - swingTimer) * 7.5f else 0f
-        val wAng = facingAngle + swingAngleOffset
-        val hand = Offset(base.x + cos(wAng) * 10f, base.y - 24f - bob + sin(wAng) * 6f)
-        val tip = Offset(hand.x + cos(wAng) * 20f, hand.y + sin(wAng) * 14f)
-        val weaponCol = if (runeElement != RuneElement.NONE) runeElement.color else Color(0xFFE2E8F0)
-        drawLine(weaponCol, hand, tip, strokeWidth = 4.5f, cap = StrokeCap.Round)
-        if (heroClass == HeroClass.MAGE || heroClass == HeroClass.PRIEST) {
-            drawCircle(accent, 4.5f, tip)
-        }
+    fun render(scope: DrawScope, textMeasurer: TextMeasurer, assets: EldoriaWorldAssets) {
+        scope.renderEldoriaWorld(this, textMeasurer, assets)
     }
 }

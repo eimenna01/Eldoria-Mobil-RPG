@@ -5,6 +5,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.Hardware
 import androidx.compose.material.icons.rounded.LocalDrink
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -80,6 +83,7 @@ import com.example.data.SoloDungeon
 import com.example.data.WorldZone
 import com.example.data.skillsForClass
 import com.example.game.EldoriaWorldEngine
+import com.example.game.rememberEldoriaWorldAssets
 import com.example.ui.theme.CitadelSurface
 import com.example.ui.theme.EmberCrimson
 import com.example.ui.theme.EmeraldLife
@@ -131,6 +135,7 @@ fun GameArenaScreen(
     var hud by remember { mutableStateOf(engine.snapshotHud()) }
     var frameTick by remember { mutableLongStateOf(0L) }
     val textMeasurer = rememberTextMeasurer()
+    val worldAssets = rememberEldoriaWorldAssets()
 
     BackHandler {
         if (activeModal != ArenaModal.NONE) {
@@ -179,7 +184,7 @@ fun GameArenaScreen(
             .fillMaxSize()
             .background(ObsidianBg)
     ) {
-        // 3D Isometric Game Canvas
+        // 3D Isometric Game Canvas (Tap-to-move + 2-finger pinch-to-zoom)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -191,10 +196,27 @@ fun GameArenaScreen(
                         )
                     }
                 }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressedCount = event.changes.count { it.pressed }
+                            if (pressedCount >= 2) {
+                                val zoomChange = event.calculateZoom()
+                                if (zoomChange != 1f) {
+                                    engine.adjustCameraZoom(zoomChange)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } else if (pressedCount == 0) {
+                                break
+                            }
+                        }
+                    }
+                }
         ) {
             @Suppress("UNUSED_EXPRESSION")
             frameTick
-            engine.render(this, textMeasurer)
+            engine.render(this, textMeasurer, worldAssets)
         }
 
         // Top HUD Overlay
@@ -381,6 +403,44 @@ fun GameArenaScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = "Kahraman Salonuna Dön", tint = TextMuted)
                         }
+                    }
+                }
+            }
+
+            // Camera Zoom Preset Toggle Pill (Yakın / Orta / Geniş)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CitadelSurface.copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, RoyalGold.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            engine.cycleCameraZoom()
+                            hud = engine.snapshotHud()
+                        }
+                        .testTag("camera_zoom_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ZoomIn,
+                            contentDescription = "Kamera Yakınlaştır",
+                            tint = RoyalGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Kamera: ${hud.cameraZoomLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextIvory
+                        )
                     }
                 }
             }
